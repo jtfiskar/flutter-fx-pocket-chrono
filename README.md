@@ -20,11 +20,10 @@ flutter pub get
 flutter run
 ```
 
-No physical device? Enable demo mode:
+No physical device? Enable demo mode (off by default):
 
-```dart
-// lib/config/app_config.dart
-static const bool kDemoMode = true;
+```bash
+flutter run --dart-define=DEMO_MODE=true
 ```
 
 ---
@@ -240,12 +239,13 @@ flutter build ios --release
 
 ## Demo Mode
 
-For development without a physical device, enable demo mode:
+For development without a physical device, enable demo mode at build time with `flutter run --dart-define=DEMO_MODE=true` (it defaults to off, so plain `flutter build` output never shows the Demo button). The generator's settings live in `lib/config/app_config.dart`:
 
 ```dart
 // lib/config/app_config.dart
 class AppConfig {
-  static const bool kDemoMode = true;
+  static const bool kDemoMode =
+      bool.fromEnvironment('DEMO_MODE', defaultValue: false);
 
   // Velocity configuration (airgun defaults)
   static const int demoMinVelocityFps = 800;
@@ -255,8 +255,6 @@ class AppConfig {
 ```
 
 When enabled, an amber "Demo" button appears in the bottom action bar. Each tap generates a shot with realistic velocity (800–950 FPS) using a Box-Muller transform for normal distribution (~1.5% SD). Sessions work identically to real device input.
-
-Set `kDemoMode = false` before production builds.
 
 ---
 
@@ -338,7 +336,7 @@ int shotCount
 
 // Statistics
 double averageFps
-int extremeSpreadFps
+double extremeSpreadFps
 double standardDeviationFps
 
 // Preferences (persisted)
@@ -382,9 +380,10 @@ double joules = (grams * ms * ms) / 2000.0;
 double avg = shots.fold(0, (sum, s) => sum + s.velocityFps) / shots.length;
 
 // Extreme Spread (ES)
-int es = maxFps - minFps;
+double es = maxFps - minFps;
 
-// Standard Deviation (SD) — population formula
+// Standard Deviation (SD) — population formula (divide by n), which is
+// what the official FX app reports
 double sumSquaredDiff = shots.fold(0.0, (sum, s) => sum + pow(s.velocityFps - avg, 2));
 double sd = sqrt(sumSquaredDiff / shots.length);
 ```

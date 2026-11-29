@@ -2,7 +2,7 @@
 class EnergyCalculator {
   /// Calculate energy in foot-pounds from FPS and grains.
   /// Formula: E = (grains * fps^2) / 450240
-  static double fpsToFtLbs(int fps, double grains) {
+  static double fpsToFtLbs(double fps, double grains) {
     return (grains * fps * fps) / 450240.0;
   }
 
@@ -13,7 +13,7 @@ class EnergyCalculator {
   }
 
   /// Calculate energy in Joules from FPS and grains.
-  static double fpsGrainsToJoules(int fps, double grains) {
+  static double fpsGrainsToJoules(double fps, double grains) {
     final ms = fpsToMs(fps);
     final grams = grainsToGrams(grains);
     return msToJoules(ms, grams);
@@ -32,13 +32,13 @@ class EnergyCalculator {
 
   /// Convert FPS to m/s.
   /// 1 fps = 0.3048 m/s
-  static double fpsToMs(int fps) {
+  static double fpsToMs(double fps) {
     return fps * 0.3048;
   }
 
   /// Convert m/s to FPS.
-  static int msToFps(double ms) {
-    return (ms / 0.3048).round();
+  static double msToFps(double ms) {
+    return ms / 0.3048;
   }
 
   /// Convert ft-lbs to Joules.
@@ -53,16 +53,16 @@ class EnergyCalculator {
   }
 
   /// Format velocity for display.
-  static String formatVelocity(int fps, bool useFps) {
+  static String formatVelocity(double fps, bool useFps) {
     if (useFps) {
-      return '$fps';
+      return fps.toStringAsFixed(0);
     } else {
       return fpsToMs(fps).toStringAsFixed(0);
     }
   }
 
   /// Format energy for display.
-  static String formatEnergy(int fps, double grains, bool useFtLbs) {
+  static String formatEnergy(double fps, double grains, bool useFtLbs) {
     if (useFtLbs) {
       return fpsToFtLbs(fps, grains).toStringAsFixed(1);
     } else {

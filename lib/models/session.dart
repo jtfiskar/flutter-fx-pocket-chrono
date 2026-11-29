@@ -41,7 +41,7 @@ class Session {
   /// Average velocity in FPS
   double get averageFps {
     if (shots.isEmpty) return 0;
-    final sum = shots.fold<int>(0, (sum, shot) => sum + shot.velocityFps);
+    final sum = shots.fold<double>(0, (sum, shot) => sum + shot.velocityFps);
     return sum / shots.length;
   }
 
@@ -49,19 +49,19 @@ class Session {
   double get averageMs => averageFps * 0.3048;
 
   /// Minimum velocity in FPS
-  int get minFps {
+  double get minFps {
     if (shots.isEmpty) return 0;
     return shots.map((s) => s.velocityFps).reduce(min);
   }
 
   /// Maximum velocity in FPS
-  int get maxFps {
+  double get maxFps {
     if (shots.isEmpty) return 0;
     return shots.map((s) => s.velocityFps).reduce(max);
   }
 
   /// Extreme spread (max - min) in FPS
-  int get extremeSpreadFps {
+  double get extremeSpreadFps {
     if (shots.length < 2) return 0;
     return maxFps - minFps;
   }
@@ -72,11 +72,16 @@ class Session {
     if (shots.isEmpty) return 0;
     final sorted = shots.map((s) => s.velocityFps).toList()..sort();
     final mid = sorted.length ~/ 2;
-    if (sorted.length.isOdd) return sorted[mid].toDouble();
+    if (sorted.length.isOdd) return sorted[mid];
     return (sorted[mid - 1] + sorted[mid]) / 2.0;
   }
 
-  /// Standard deviation in FPS
+  /// Population standard deviation in FPS: sqrt(Σ(v - mean)² / n).
+  ///
+  /// Divides by n, not n - 1. This is deliberate: it matches the official
+  /// FX Blue app, which showed 13.2 fps for a 42-shot string whose
+  /// population SD is 13.2-13.3 and whose sample SD is 13.4-13.5 (across
+  /// raw, truncated and rounded fps). Returns 0 below two shots.
   double get standardDeviationFps {
     if (shots.length < 2) return 0;
     final avg = averageFps;
@@ -106,7 +111,7 @@ class Session {
   /// shot notification arrived: rapid fire queues behind SharedPreferences
   /// writes, and stamping at persist time would record the storage delay
   /// as the shot interval.
-  Session addShot(int velocityFps, {DateTime? timestamp}) {
+  Session addShot(double velocityFps, {DateTime? timestamp}) {
     final newShot = Shot(
       number: shots.length + 1,
       velocityFps: velocityFps,
