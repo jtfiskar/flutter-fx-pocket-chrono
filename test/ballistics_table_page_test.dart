@@ -406,6 +406,22 @@ void main() {
       expect(find.textContaining('BC 0.032 G1 from 3 shots'), findsOneWidget);
     });
 
+    testWidgets('re-picking a GA prefill model saves nothing', (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(_app(
+          initialBc: 0.127,
+          initialDragModel: DragModel.ga,
+          prefillShotCount: 12));
+      await tester.pumpAndSettle();
+      await pickModel(tester, 'GA');
+      expect(bcCell(tester), '0.127');
+      expect(find.textContaining('BC 0.127 GA from 12 shots'), findsOneWidget);
+      // The user's own G1 default is untouched, not relabelled as GA.
+      final saved = await BallisticsSettingsStore.load();
+      expect(saved.dragModel, DragModel.g1);
+      expect(saved.bc, 0.030);
+    });
+
     testWidgets('a BC typed over a prefill is saved with its model',
         (tester) async {
       phoneSize(tester);

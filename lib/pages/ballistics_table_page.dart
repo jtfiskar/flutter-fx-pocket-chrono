@@ -1017,6 +1017,9 @@ class _BallisticsTablePageState extends State<BallisticsTablePage> {
       return;
     }
     if (picked is DragModel) {
+      // Re-picking the model already shown changes nothing. On a prefilled
+      // visit it must not save the prefill's model under the user's own BC.
+      if (!s.useConstantCd && picked == s.dragModel) return;
       // A prefilled BC belongs to the model it was fitted against: never
       // solve it as another one. Changing model drops it, falling back to
       // the saved BC.
