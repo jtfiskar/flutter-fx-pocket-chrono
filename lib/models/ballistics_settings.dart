@@ -1,6 +1,6 @@
 import '../ballistics/atmosphere.dart';
-import '../ballistics/drag_model.dart';
 import '../ballistics/trajectory_solver.dart';
+import 'drag_model.dart';
 
 /// Distance unit the ballistics table is laid out in. Also picks the unit
 /// for sight height and drop (in / cm) and for wind (mph / m/s).
@@ -197,8 +197,7 @@ class BallisticsSettings {
     final step = json['step'];
     return BallisticsSettings(
       bc: dbl('bc', d.bc),
-      dragModel: DragModel.fromName(json['dragModel'] as String?) ??
-          d.dragModel,
+      dragModel: enumOr(DragModel.values, 'dragModel', d.dragModel),
       sightHeightM: dbl('sightHeightM', d.sightHeightM),
       zeroRangeM: dbl('zeroRangeM', d.zeroRangeM),
       maxRangeM: dbl('maxRangeM', d.maxRangeM),

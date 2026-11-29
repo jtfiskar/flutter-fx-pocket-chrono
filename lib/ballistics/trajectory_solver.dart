@@ -1,7 +1,8 @@
 import 'dart:math';
 
+import '../models/drag_model.dart';
 import 'atmosphere.dart';
-import 'drag_model.dart';
+import 'drag_tables.dart';
 
 /// Unit constants used by the ballistics code (all exact by definition,
 /// except the ft·lbf/J factor which is exact to the digits given).
@@ -77,8 +78,8 @@ class TrajectoryInput {
     if (!bc.isFinite || bc <= 0) {
       throw const BallisticsException('BC must be above zero.');
     }
-    if (!dragModel.isSupported) {
-      throw BallisticsException(dragModel.unsupportedReason!);
+    if (!hasDragTable(dragModel)) {
+      throw BallisticsException(unsupportedDragModelReason(dragModel)!);
     }
     if (!bulletWeightGrains.isFinite || bulletWeightGrains <= 0) {
       throw const BallisticsException('Projectile weight must be above zero.');

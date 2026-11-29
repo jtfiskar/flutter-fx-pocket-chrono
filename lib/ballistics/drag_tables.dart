@@ -1,5 +1,5 @@
-/// Standard drag models a ballistic coefficient can be referenced to, and
-/// the drag tables behind the ones the solver supports.
+/// Drag tables for the app's `DragModel`s, and which models the solver
+/// can solve.
 ///
 /// ## Drag table provenance
 ///
@@ -16,53 +16,41 @@
 /// data here was taken from GPL/LGPL projects.
 ///
 /// GA (the airgun-pellet model ChairGun, Strelok and the FX chronographs
-/// fit against) and RA4 (.22 rimfire) are **not** shipped. Neither has a
+/// fit against) and RA4 (.22 rimfire) have **no table here**. Neither has a
 /// public table with clear provenance or licence: GA came out of ChairGun
 /// and only circulates as unlicensed reposts, and RA4 was only ever
-/// distributed as a JBM text file with no stated origin. Both enum values
-/// exist so a BC the chronograph reports against them can be represented
-/// and refused with a clear message instead of being silently solved as
-/// G1. Supporting one later means adding its table to [_tables] and nothing
+/// distributed as a JBM text file with no stated origin. A BC the
+/// chronograph reports against either is refused with a clear message
+/// (`unsupportedDragModelReason`) instead of being silently solved as G1.
+/// Supporting one later means adding its table to `_tables` and nothing
 /// else.
-enum DragModel {
-  g1('G1'),
-  g7('G7'),
-  ga('GA'),
-  ra4('RA4');
+library;
 
-  const DragModel(this.label);
+import '../models/drag_model.dart';
 
-  /// Short label, as chronographs and calculators print it.
-  final String label;
+/// The Mach/Cd table for [model] as flat (Mach, Cd) pairs, or null when
+/// this app has no table for it (GA, RA4).
+List<double>? dragTableFor(DragModel model) => _tables[model];
 
-  /// Whether the solver has a drag table for this model.
-  bool get isSupported => _tables.containsKey(this);
+/// Whether the solver can solve a BC expressed in [model].
+bool hasDragTable(DragModel model) => _tables.containsKey(model);
 
-  /// Why [isSupported] is false, phrased for the user. Null when supported.
-  String? get unsupportedReason => isSupported
-      ? null
-      : '$label drag tables are not included yet: no published $label table '
-          'with clear licensing was found. Use a G1 or G7 BC instead.';
-
-  /// Parse a model stored by its [name]. Returns null for unknown strings.
-  /// (Chronograph drag-model ids map in `device_drag_models.dart`.)
-  static DragModel? fromName(String? name) {
-    for (final m in values) {
-      if (m.name == name) return m;
-    }
-    return null;
-  }
-}
+/// Why [model] cannot be solved, phrased for the user; null when it can.
+String? unsupportedDragModelReason(DragModel model) => hasDragTable(model)
+    ? null
+    : '${model.label} drag tables are not included yet: no published '
+        '${model.label} table with clear licensing was found. Use a G1 or '
+        'G7 BC instead.';
 
 /// Standard drag coefficient of [model] at [mach], linearly interpolated
 /// between table points and clamped to the table's ends (Mach 0 and 5).
 ///
 /// Throws [UnsupportedError] for a model without a table; callers check
-/// [DragModel.isSupported] first.
+/// [hasDragTable] first.
 double standardDragCoefficient(DragModel model, double mach) {
   final table = _tables[model];
   if (table == null) {
-    throw UnsupportedError(model.unsupportedReason!);
+    throw UnsupportedError(unsupportedDragModelReason(model)!);
   }
   // Flat list of (mach, cd) pairs.
   final n = table.length ~/ 2;

@@ -748,9 +748,11 @@ class SessionDetailPage extends StatelessWidget {
   }
 
   /// Entry point to the trajectory table, fed from this session's average
-  /// velocity and bullet weight.
+  /// velocity (unrounded) and bullet weight, and prefilled with the BC and
+  /// drag model the chronograph measured, if any ([Session.ballisticHint]).
   Widget _ballisticsEntry(
       BuildContext context, Session session, AppState appState) {
+    final hint = session.ballisticHint;
     return Material(
       color: AppColors.surface,
       borderRadius: BorderRadius.circular(14),
@@ -765,6 +767,9 @@ class SessionDetailPage extends StatelessWidget {
               title: session.displayTitle,
               useFps: appState.useFps,
               useFtLbs: appState.useFtLbs,
+              initialBc: hint?.bc,
+              initialDragModel: hint?.dragModel,
+              prefillShotCount: hint?.shotCount,
             ),
           ),
         ),

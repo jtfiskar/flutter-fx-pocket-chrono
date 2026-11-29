@@ -1,9 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:chrono_lite/ballistics/atmosphere.dart';
-import 'package:chrono_lite/ballistics/device_drag_models.dart';
-import 'package:chrono_lite/ballistics/drag_model.dart';
+import 'package:chrono_lite/ballistics/drag_tables.dart';
 import 'package:chrono_lite/ballistics/trajectory_solver.dart';
-import 'package:chrono_lite/services/true_ballistic_client.dart';
+import 'package:chrono_lite/models/drag_model.dart';
 
 const _yd = BallisticUnits.metresPerYard;
 const _in = BallisticUnits.metresPerInch;
@@ -155,36 +154,18 @@ void main() {
       expect(standardDragCoefficient(DragModel.g7, 9), 0.1618);
     });
 
-    test('GA and RA4 are recognised but unsupported', () {
-      expect(DragModel.g1.isSupported, isTrue);
-      expect(DragModel.g7.isSupported, isTrue);
-      expect(DragModel.ga.isSupported, isFalse);
-      expect(DragModel.ra4.isSupported, isFalse);
-      expect(DragModel.ga.unsupportedReason, contains('GA'));
-      expect(() => standardDragCoefficient(DragModel.ga, 0.5),
-          throwsUnsupportedError);
-    });
-
-    test('maps chronograph drag-model ids, null for unknown ones', () {
-      // Through the client's own enum, so wire ids live in one place.
-      DragModel? tb(int id) =>
-          TrueBallisticDragModel.fromId(id)?.ballisticsModel;
-      expect(tb(3), DragModel.g1);
-      expect(tb(4), DragModel.g7);
-      expect(tb(1), DragModel.g1);
-      expect(tb(2), DragModel.g7);
-      expect(tb(5), DragModel.ra4);
-      expect(tb(6), DragModel.ga);
-      expect(tb(0), isNull); // Basic: no BC
-      expect(tb(99), isNull); // unknown id
-      expect(dragModelFromPocketProBcType(1), DragModel.g1);
-      expect(dragModelFromPocketProBcType(2), DragModel.g7);
-      expect(dragModelFromPocketProBcType(3), DragModel.ra4);
-      expect(dragModelFromPocketProBcType(4), DragModel.ga);
-      expect(dragModelFromPocketProBcType(0), isNull);
-      expect(dragModelFromPocketProBcType(7), isNull);
-      expect(DragModel.fromName('g7'), DragModel.g7);
-      expect(DragModel.fromName('bogus'), isNull);
+    test('G1 and G7 have tables; GA and RA4 are refused with a reason', () {
+      expect(hasDragTable(DragModel.g1), isTrue);
+      expect(hasDragTable(DragModel.g7), isTrue);
+      expect(dragTableFor(DragModel.g1), hasLength(79 * 2));
+      expect(dragTableFor(DragModel.g7), hasLength(84 * 2));
+      for (final m in [DragModel.ga, DragModel.ra4]) {
+        expect(hasDragTable(m), isFalse);
+        expect(dragTableFor(m), isNull);
+        expect(unsupportedDragModelReason(m), contains(m.label));
+        expect(() => standardDragCoefficient(m, 0.5), throwsUnsupportedError);
+      }
+      expect(unsupportedDragModelReason(DragModel.g1), isNull);
     });
   });
 

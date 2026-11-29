@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../ballistics/drag_model.dart';
+import '../ballistics/drag_tables.dart';
 import '../ballistics/trajectory_solver.dart';
 import '../models/ballistics_settings.dart';
+import '../models/drag_model.dart';
 import '../services/ballistics_settings_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common/number_input_dialog.dart';
@@ -11,8 +12,10 @@ import '../widgets/common/number_input_dialog.dart';
 ///
 /// Takes plain values rather than a `Session` so it does not care how
 /// sessions store shots. [initialBc] / [initialDragModel] let a caller
-/// prefill the BC the chronograph measured; when null the user's saved BC
-/// is used.
+/// prefill the BC the chronograph measured (the session's `BallisticHint`),
+/// with [prefillShotCount] saying how many shots it is the mean of. A
+/// prefill is session-scoped: shown and solved with, never saved unless
+/// the user edits that field. When null the user's saved values are used.
 class BallisticsTablePage extends StatefulWidget {
   final double muzzleVelocityFps;
   final double bulletWeightGrains;
@@ -21,6 +24,7 @@ class BallisticsTablePage extends StatefulWidget {
   final bool useFtLbs;
   final double? initialBc;
   final DragModel? initialDragModel;
+  final int? prefillShotCount;
 
   const BallisticsTablePage({
     super.key,
@@ -31,6 +35,7 @@ class BallisticsTablePage extends StatefulWidget {
     required this.useFtLbs,
     this.initialBc,
     this.initialDragModel,
+    this.prefillShotCount,
   });
 
   @override
@@ -210,6 +215,10 @@ class _BallisticsTablePageState extends State<BallisticsTablePage> {
               const SizedBox(height: 10),
               _stepRow(s),
               const SizedBox(height: 10),
+              if (_bcOverride != null || _modelOverride != null) ...[
+                _note(_prefillNote(), color: AppColors.info),
+                const SizedBox(height: 10),
+              ],
               if (s.zeroRangeM > s.maxRangeM * (1 + 1e-9)) ...[
                 _note(
                   'Zero is ${_rangeText(s.zeroRangeM)} ${s.rangeUnit.label}, '
@@ -226,7 +235,9 @@ class _BallisticsTablePageState extends State<BallisticsTablePage> {
         if (_error != null)
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            sliver: SliverToBoxAdapter(child: _errorCard(_error!)),
+            sliver: SliverToBoxAdapter(
+              child: _errorCard(_error!, tip: _unsupportedTip(s)),
+            ),
           )
         else if (table != null) ...[
           SliverPersistentHeader(
@@ -264,6 +275,33 @@ class _BallisticsTablePageState extends State<BallisticsTablePage> {
         ),
       ],
     );
+  }
+
+  /// Where the prefilled BC / drag model came from.
+  /// Built from the overrides still in force, so it stops claiming a value
+  /// once the user has replaced it.
+  String _prefillNote() {
+    final n = widget.prefillShotCount;
+    final from = n == null ? '' : ' from $n shot${n == 1 ? '' : 's'}';
+    final bc = _bcOverride;
+    final what = bc != null
+        ? 'BC ${bc.toStringAsFixed(3)} ${_view.dragModel.label}$from'
+        : 'drag model ${_modelOverride!.label}';
+    return 'From the chronograph: $what. Used for this session only; edit '
+        'BC or drag model to use your own.';
+  }
+
+  /// Extra advice under the refusal card when the drag model has no table.
+  String? _unsupportedTip(BallisticsSettings s) {
+    if (hasDragTable(s.dragModel)) return null;
+    final label = s.dragModel.label;
+    if (_modelOverride != null) {
+      return 'The chronograph fitted this BC against $label. The True '
+          'Ballistic lets you choose G1, G7, RA4 or GA on the device: set it '
+          'to G1 (or G7) and its BCs will work here directly. Or pick G1 or '
+          'G7 above and enter a BC for that model.';
+    }
+    return 'Pick G1 or G7 above and enter a BC for that model.';
   }
 
   /// Why the table stops short of the max range.
@@ -330,8 +368,13 @@ class _BallisticsTablePageState extends State<BallisticsTablePage> {
                       min: 0.001,
                       max: 2,
                       decimals: 3,
-                      apply: (v) => _update((saved) => saved.copyWith(bc: v),
-                          clearBc: true),
+                      // A BC is typed against the model on screen, so save
+                      // that model with it (it may be the prefill's).
+                      apply: (v) => _update(
+                          (saved) =>
+                              saved.copyWith(bc: v, dragModel: s.dragModel),
+                          clearBc: true,
+                          clearModel: true),
                     )),
             _cell('DRAG MODEL', s.dragModel.label, '',
                 onTap: () => _pickDragModel(s)),
@@ -453,6 +496,7 @@ class _BallisticsTablePageState extends State<BallisticsTablePage> {
                 children: [
                   Text(
                     value,
+                    key: ValueKey('value-$label'),
                     style: TextStyle(
                       fontFamily: AppFonts.numerals,
                       fontSize: 20,
@@ -639,7 +683,12 @@ class _BallisticsTablePageState extends State<BallisticsTablePage> {
       ),
     );
     if (picked != null && mounted) {
-      _update((saved) => saved.copyWith(dragModel: picked), clearModel: true);
+      // A prefilled BC belongs to the model it was fitted against: never
+      // solve it as another one. Changing model drops it, falling back to
+      // the saved BC.
+      final dropBc = _bcOverride != null && picked != s.dragModel;
+      _update((saved) => saved.copyWith(dragModel: picked),
+          clearModel: true, clearBc: dropBc);
     }
   }
 
@@ -928,7 +977,7 @@ class _BallisticsTablePageState extends State<BallisticsTablePage> {
     );
   }
 
-  Widget _errorCard(String message) {
+  Widget _errorCard(String message, {String? tip}) {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -942,12 +991,28 @@ class _BallisticsTablePageState extends State<BallisticsTablePage> {
           const Icon(Icons.error_outline, size: 18, color: AppColors.danger),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              message,
-              style: const TextStyle(
-                fontSize: 13,
-                color: AppColors.textSecondary,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  message,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                if (tip != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    tip,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textTertiary,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ],

@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:chrono_lite/ballistics/drag_model.dart';
 import 'package:chrono_lite/models/ballistics_settings.dart';
+import 'package:chrono_lite/models/drag_model.dart';
 import 'package:chrono_lite/pages/ballistics_table_page.dart';
 import 'package:chrono_lite/services/ballistics_settings_store.dart';
 import 'package:chrono_lite/theme/app_theme.dart';
@@ -14,6 +14,7 @@ Widget _app({
   double mvFps = 880,
   double? initialBc,
   DragModel? initialDragModel,
+  int? prefillShotCount,
 }) =>
     MaterialApp(
       theme: AppTheme.darkTheme,
@@ -25,6 +26,7 @@ Widget _app({
         useFtLbs: true,
         initialBc: initialBc,
         initialDragModel: initialDragModel,
+        prefillShotCount: prefillShotCount,
       ),
     );
 
@@ -258,6 +260,68 @@ void main() {
       expect(find.text('RANGE'), findsOneWidget);
       expect(find.text('0.030'), findsOneWidget);
       expect(find.textContaining('GA drag tables'), findsNothing);
+    });
+
+    String? bcCell(WidgetTester tester) =>
+        tester.widget<Text>(find.byKey(const ValueKey('value-BC'))).data;
+
+    Future<void> pickModel(WidgetTester tester, String label) async {
+      await tester.tap(find.text('DRAG MODEL'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+          of: find.byType(SimpleDialog), matching: find.text(label)));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('picking another model drops the prefilled BC',
+        (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(_app(
+          initialBc: 0.021,
+          initialDragModel: DragModel.ga,
+          prefillShotCount: 12));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('BC 0.021 GA from 12 shots'), findsOneWidget);
+      expect(bcCell(tester), '0.021');
+
+      await pickModel(tester, 'G1');
+      // The GA fit is not solved as G1: the saved BC comes back.
+      expect(bcCell(tester), '0.030');
+      expect(find.textContaining('From the chronograph'), findsNothing);
+      expect(find.text('RANGE'), findsOneWidget);
+      final saved = await BallisticsSettingsStore.load();
+      expect(saved.dragModel, DragModel.g1);
+      expect(saved.bc, 0.030);
+    });
+
+    testWidgets('re-picking the prefill model keeps its BC', (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(_app(
+          initialBc: 0.032,
+          initialDragModel: DragModel.g1,
+          prefillShotCount: 3));
+      await tester.pumpAndSettle();
+      await pickModel(tester, 'G1');
+      expect(bcCell(tester), '0.032');
+      expect(find.textContaining('BC 0.032 G1 from 3 shots'), findsOneWidget);
+    });
+
+    testWidgets('a BC typed over a prefill is saved with its model',
+        (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(
+          _app(initialBc: 0.245, initialDragModel: DragModel.g7));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('0.245'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '0.250');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      // The note no longer claims a chronograph value.
+      expect(find.textContaining('From the chronograph'), findsNothing);
+      final saved = await BallisticsSettingsStore.load();
+      expect(saved.bc, 0.25);
+      expect(saved.dragModel, DragModel.g7);
     });
 
     testWidgets('editing a prefilled BC saves the edit', (tester) async {
