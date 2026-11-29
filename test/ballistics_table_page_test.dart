@@ -3,24 +3,35 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:chrono_lite/models/ballistics_presets.dart';
 import 'package:chrono_lite/models/ballistics_settings.dart';
 import 'package:chrono_lite/models/drag_model.dart';
 import 'package:chrono_lite/pages/ballistics_table_page.dart';
 import 'package:chrono_lite/services/ballistics_settings_store.dart';
 import 'package:chrono_lite/theme/app_theme.dart';
 
+/// 1 g in grains.
+const double _grPerG = 1 / 0.06479891;
+
 Widget _app({
   bool useFps = true,
   double mvFps = 880,
+  double weightGr = 18.13,
+  double textScale = 1.0,
   double? initialBc,
   DragModel? initialDragModel,
   int? prefillShotCount,
 }) =>
     MaterialApp(
       theme: AppTheme.darkTheme,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: BallisticsTablePage(
         muzzleVelocityFps: mvFps,
-        bulletWeightGrains: 18.13,
+        bulletWeightGrains: weightGr,
         title: 'Test session',
         useFps: useFps,
         useFtLbs: true,
@@ -29,6 +40,9 @@ Widget _app({
         prefillShotCount: prefillShotCount,
       ),
     );
+
+String? rowCell(WidgetTester tester, String column, String range) =>
+    tester.widget<Text>(find.byKey(ValueKey('$column-$range'))).data;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -69,6 +83,90 @@ void main() {
       final back = BallisticsSettings.fromJson(
           jsonDecode(jsonEncode(s.toJson())) as Map<String, dynamic>);
       expect(back.toJson(), s.toJson());
+    });
+
+    test('new fields round-trip and default sensibly', () {
+      final d = BallisticsSettings.defaults();
+      expect(d.useConstantCd, isFalse);
+      expect(d.constantCd, 0.56);
+      expect(d.metricLength, MetricLength.cm);
+      expect(d.ammoTempEnabled, isFalse);
+      final s = d.copyWith(
+        useConstantCd: true,
+        constantCd: 0.61,
+        caliberM: 0.00449,
+        metricLength: MetricLength.mm,
+        holdUnit: HoldUnit.clicks,
+        clickValue: 1.2,
+        clickUnit: ClickUnit.mmAt10m,
+        ammoTempEnabled: true,
+        mvTemperatureC: 20,
+        ammoTemperatureC: -10,
+        mvTempCoefficient: 0.4,
+      );
+      final back = BallisticsSettings.fromJson(
+          jsonDecode(jsonEncode(s.toJson())) as Map<String, dynamic>);
+      expect(back.toJson(), s.toJson());
+      // Settings saved before these fields existed still load.
+      final old = BallisticsSettings.fromJson({'bc': 0.05, 'step': 5});
+      expect(old.bc, 0.05);
+      expect(old.useConstantCd, isFalse);
+      expect(old.clickUnit, ClickUnit.moa);
+      // Non-positive Cd / caliber / click fall back.
+      final bad = BallisticsSettings.fromJson(
+          {'constantCd': 0, 'caliberM': -1, 'clickValue': 0});
+      expect(bad.constantCd, d.constantCd);
+      expect(bad.caliberM, d.caliberM);
+      expect(bad.clickValue, d.clickValue);
+    });
+
+    test('click value converts to an angle', () {
+      final d = BallisticsSettings.defaults();
+      // 1.2 mm at 10 m = 0.12 mrad; 3 mm at 50 m = 0.06 mrad.
+      expect(d.copyWith(clickValue: 1.2, clickUnit: ClickUnit.mmAt10m).clickRad,
+          closeTo(1.2e-4, 1e-15));
+      expect(d.copyWith(clickValue: 3, clickUnit: ClickUnit.mmAt50m).clickRad,
+          closeTo(6e-5, 1e-15));
+      expect(d.copyWith(clickValue: 0.1, clickUnit: ClickUnit.mrad).clickRad,
+          closeTo(1e-4, 1e-15));
+      expect(d.copyWith(clickValue: 0.25, clickUnit: ClickUnit.moa).clickRad,
+          closeTo(0.25 * 2.908882e-4, 1e-9));
+    });
+
+    test('ammo temperature moves the muzzle velocity linearly', () {
+      final d = BallisticsSettings.defaults();
+      expect(d.adjustedMuzzleVelocity(327), 327); // off by default
+      final on = d.copyWith(
+          ammoTempEnabled: true,
+          mvTemperatureC: 20,
+          ammoTemperatureC: -10,
+          mvTempCoefficient: 0.33);
+      expect(on.adjustedMuzzleVelocity(335), closeTo(325.1, 1e-9));
+    });
+
+    test('presets fill inputs but never velocity or atmosphere', () {
+      final d = BallisticsSettings.defaults()
+          .copyWith(standardAtmosphere: false, temperatureC: -8);
+      final pistol = BallisticsPreset.airPistol10m.applyTo(d);
+      expect(pistol.useConstantCd, isTrue);
+      expect(pistol.caliberM, 0.0045);
+      expect(pistol.sightHeightM, 0.0152);
+      expect(pistol.zeroRangeM, 10);
+      expect(pistol.maxRangeM, 15);
+      expect(pistol.rangeUnit, RangeUnit.metres);
+      expect(pistol.clickRad, closeTo(1.2e-4, 1e-15));
+      expect(pistol.standardAtmosphere, isFalse);
+      expect(pistol.temperatureC, -8);
+      final rifle = BallisticsPreset.airRifle10m.applyTo(d);
+      expect(rifle.sightHeightM, 0.027);
+      expect(rifle.clickRad, closeTo(2e-5, 1e-15));
+      final biathlon = BallisticsPreset.biathlon50m.applyTo(pistol);
+      expect(biathlon.useConstantCd, isFalse);
+      expect(biathlon.dragModel, DragModel.ra4);
+      expect(biathlon.bc, 0.112);
+      expect(biathlon.zeroRangeM, 50);
+      expect(biathlon.ammoTempEnabled, isTrue);
+      expect(BallisticsPreset.values.first, BallisticsPreset.airPistol10m);
     });
 
     test('malformed fields fall back to defaults', () {
@@ -241,7 +339,9 @@ void main() {
       await tester.pumpWidget(
           _app(initialBc: 0.245, initialDragModel: DragModel.ga));
       await tester.pumpAndSettle();
-      expect(find.textContaining('GA drag tables'), findsOneWidget);
+      expect(find.textContaining('From the chronograph: BC 0.245 GA'),
+          findsOneWidget);
+      expect(find.text('RANGE'), findsOneWidget); // GA solves now
       // Change something unrelated: this saves settings.
       await tester.tap(find.byKey(const ValueKey('step-1')));
       await tester.pumpAndSettle();
@@ -259,7 +359,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('RANGE'), findsOneWidget);
       expect(find.text('0.030'), findsOneWidget);
-      expect(find.textContaining('GA drag tables'), findsNothing);
+      expect(find.textContaining('From the chronograph'), findsNothing);
     });
 
     String? bcCell(WidgetTester tester) =>
@@ -340,14 +440,17 @@ void main() {
       expect(saved, 0.031);
     });
 
-    testWidgets('an unsupported drag model shows a message, not a table',
+    testWidgets('GA and RA4 prefills solve directly, no refusal',
         (tester) async {
       phoneSize(tester);
-      await tester.pumpWidget(_app(initialDragModel: DragModel.ga));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('GA drag tables are not included'),
-          findsOneWidget);
-      expect(find.text('RANGE'), findsNothing);
+      for (final m in [DragModel.ga, DragModel.ra4]) {
+        await tester.pumpWidget(Container());
+        await tester.pumpWidget(_app(initialBc: 0.13, initialDragModel: m));
+        await tester.pumpAndSettle();
+        expect(find.text('RANGE'), findsOneWidget, reason: m.label);
+        expect(find.textContaining('tables are not included'), findsNothing);
+        expect(find.textContaining('set it to G1'), findsNothing);
+      }
     });
 
     testWidgets('a prefilled BC overrides the saved one', (tester) async {
@@ -366,5 +469,354 @@ void main() {
       expect(find.text('m'), findsWidgets);
       expect(find.text('cm'), findsWidgets);
     });
+  
+    Future<void> tapPreset(WidgetTester tester, String name) async {
+      final chip = find.byKey(ValueKey('preset-$name'));
+      await tester.ensureVisible(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+    }
+
+    String? cellValue(WidgetTester tester, String label) =>
+        tester.widget<Text>(find.byKey(ValueKey('value-$label'))).data;
+
+    String? noteText(WidgetTester tester, String key) =>
+        tester.widget<Text>(find.byKey(ValueKey(key))).data;
+
+    /// A table cell (path / hold / drift / vel / time) at a range label,
+    /// scrolled into view first.
+    Future<String?> rowCellAt(
+        WidgetTester tester, String column, String range) async {
+      await tester.scrollUntilVisible(
+          find.byKey(ValueKey('$column-$range')), 100,
+          scrollable: find.byType(Scrollable).first);
+      return rowCell(tester, column, range);
+    }
+
+    testWidgets('10 m air pistol preset: Cd, mm, clicks, 1 m to 15 m',
+        (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(
+          _app(useFps: false, mvFps: 150 / 0.3048, weightGr: 0.5 * _grPerG));
+      await tester.pumpAndSettle();
+      await tapPreset(tester, 'airPistol10m');
+      expect(cellValue(tester, 'DRAG MODEL'), 'Cd');
+      expect(cellValue(tester, 'CD'), '0.560');
+      expect(cellValue(tester, 'SIGHT HT'), '15.2');
+      expect(cellValue(tester, 'CALIBER'), '4.50');
+      expect(cellValue(tester, 'CLICK'), '1.2');
+      expect(find.text('CLK ↑'), findsOneWidget);
+      expect(find.text('mm'), findsWidgets);
+      // Wind and velocity readout at the 10 m zero, pinned to the solver
+      // (0.5 g, 150 m/s, Cd 0.56, 1.2 mm clicks).
+      expect(
+          noteText(tester, 'readout'),
+          'At 10 m: 1 m/s crosswind drifts 3.8 mm (3.1 clicks); 1 m/s less '
+          'muzzle velocity moves the impact 0.3 mm lower (0.3 clicks).');
+      await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('range-10')), 100,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.byKey(const ValueKey('range-10')), findsOneWidget);
+      await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('range-15')), 100,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.byKey(const ValueKey('range-15')), findsOneWidget);
+      expect(rowCell(tester, 'path', '15'), '-12.0'); // mm
+      expect(rowCell(tester, 'hold', '15'), '+6.7'); // clicks up
+      expect(rowCell(tester, 'path', '10'), '0.0');
+
+      final saved = await BallisticsSettingsStore.load();
+      expect(saved.useConstantCd, isTrue);
+      expect(saved.metricLength, MetricLength.mm);
+      expect(saved.holdUnit, HoldUnit.clicks);
+      expect(saved.clickUnit, ClickUnit.mmAt10m);
+      expect(saved.zeroRangeM, 10);
+      expect(saved.step, 1);
+    });
+
+    testWidgets(
+        'a Cd preset sets the prefill aside; a BC preset replaces it',
+        (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(_app(
+          useFps: false, initialBc: 0.012, initialDragModel: DragModel.ga));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('From the chronograph'), findsOneWidget);
+      expect(find.byKey(const ValueKey('use-session-bc')), findsNothing);
+      // A constant-Cd preset wins, but the session BC stays offered.
+      await tapPreset(tester, 'airRifle10m');
+      expect(cellValue(tester, 'DRAG MODEL'), 'Cd');
+      expect(cellValue(tester, 'SIGHT HT'), '27.0');
+      expect(cellValue(tester, 'CLICK'), '0.2');
+      expect(
+          find.textContaining('From the chronograph: BC 0.012 GA. Not used'),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('use-session-bc')), findsOneWidget);
+      // A preset with its own BC replaces the prefill outright.
+      await tapPreset(tester, 'biathlon50m');
+      expect(find.textContaining('From the chronograph'), findsNothing);
+      expect(cellValue(tester, 'DRAG MODEL'), 'RA4');
+      expect(cellValue(tester, 'BC'), '0.112');
+    });
+
+    testWidgets('a saved Cd mode survives a GA prefill; USE SESSION BC',
+        (tester) async {
+      phoneSize(tester);
+      await BallisticsSettingsStore.save(
+          BallisticsPreset.airPistol10m.applyTo(BallisticsSettings.defaults()));
+      await tester.pumpWidget(_app(
+          useFps: false,
+          mvFps: 150 / 0.3048,
+          weightGr: 0.5 * _grPerG,
+          initialBc: 0.021,
+          initialDragModel: DragModel.ga,
+          prefillShotCount: 12));
+      await tester.pumpAndSettle();
+      // Reopening a GA session keeps the user's Cd preset.
+      expect(cellValue(tester, 'DRAG MODEL'), 'Cd');
+      expect(cellValue(tester, 'CD'), '0.560');
+      expect(
+          find.textContaining(
+              'From the chronograph: BC 0.021 GA from 12 shots. Not used'),
+          findsOneWidget);
+      final cdPath = await rowCellAt(tester, 'path', '15');
+      expect(cdPath, '-12.0');
+
+      await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('use-session-bc')), -100,
+          scrollable: find.byType(Scrollable).first);
+      await tester.tap(find.byKey(const ValueKey('use-session-bc')));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('value-DRAG MODEL')), -100,
+          scrollable: find.byType(Scrollable).first);
+      expect(cellValue(tester, 'DRAG MODEL'), 'GA');
+      expect(cellValue(tester, 'BC'), '0.021');
+      expect(find.byKey(const ValueKey('use-session-bc')), findsNothing);
+      expect(find.textContaining('Used for this session only'),
+          findsOneWidget);
+      expect(await rowCellAt(tester, 'path', '15'), isNot(cdPath));
+      // Session-only: the saved Cd mode is untouched.
+      final saved = await BallisticsSettingsStore.load();
+      expect(saved.useConstantCd, isTrue);
+      expect(saved.dragModel, DragModel.g1);
+    });
+
+    testWidgets('biathlon preset: RA4 0.112, ammo temperature note',
+        (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(_app(useFps: false, mvFps: 327 / 0.3048));
+      await tester.pumpAndSettle();
+      await tapPreset(tester, 'biathlon50m');
+      expect(cellValue(tester, 'DRAG MODEL'), 'RA4');
+      expect(cellValue(tester, 'BC'), '0.112');
+      expect(cellValue(tester, 'SIGHT HT'), '40.0');
+      expect(find.textContaining('Ammo temperature: muzzle velocity 327.0'),
+          findsOneWidget);
+      await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('range-50')), 100,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.byKey(const ValueKey('range-50')), findsOneWidget);
+    });
+
+    testWidgets('biathlon at -10 °C: cold ammo and cold air, pinned rows',
+        (tester) async {
+      phoneSize(tester);
+      await BallisticsSettingsStore.save(
+          BallisticsSettings.defaults(unit: RangeUnit.metres).copyWith(
+              ammoTempEnabled: true,
+              mvTemperatureC: 20,
+              ammoTemperatureC: -10,
+              standardAtmosphere: false,
+              temperatureC: -10,
+              pressureHpa: 1013.25));
+      await tester.pumpWidget(_app(
+          useFps: false, mvFps: 327 / 0.3048, weightGr: 2.59 * _grPerG));
+      await tester.pumpAndSettle();
+      await tapPreset(tester, 'biathlon50m');
+      // The preset keeps the temperatures last entered.
+      expect(
+          noteText(tester, 'ammo-note'),
+          'Ammo temperature: muzzle velocity 327.0 m/s at 20 °C → 317.1 m/s '
+          'at -10 °C (0.33 m/s per °C).');
+      expect(
+          noteText(tester, 'readout'),
+          'At 50 m: 1 m/s crosswind drifts 8.3 mm (2.8 clicks); 1 m/s less '
+          'muzzle velocity moves the impact 0.7 mm lower (0.2 clicks).');
+      expect(await rowCellAt(tester, 'vel', '10'), '310');
+      expect(rowCell(tester, 'path', '10'), '-10.8');
+      expect(rowCell(tester, 'hold', '10'), '+18.0');
+      expect(await rowCellAt(tester, 'path', '50'), '0.0');
+      expect(rowCell(tester, 'vel', '50'), '288');
+      expect(await rowCellAt(tester, 'path', '100'), '-255.9');
+      expect(rowCell(tester, 'hold', '100'), '+42.6');
+      expect(rowCell(tester, 'vel', '100'), '266');
+      expect(rowCell(tester, 'time', '100'), '0.347');
+    });
+
+    testWidgets('constant Cd from the drag-model picker, and back',
+        (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('value-CALIBER')), findsNothing);
+      await tester.tap(find.text('DRAG MODEL'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('model-Cd')));
+      await tester.pumpAndSettle();
+      expect(cellValue(tester, 'DRAG MODEL'), 'Cd');
+      expect(find.byKey(const ValueKey('value-CALIBER')), findsOneWidget);
+      expect(find.text('RANGE'), findsOneWidget);
+      expect((await BallisticsSettingsStore.load()).useConstantCd, isTrue);
+
+      await tester.tap(find.text('DRAG MODEL'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('model-RA4')));
+      await tester.pumpAndSettle();
+      expect(cellValue(tester, 'DRAG MODEL'), 'RA4');
+      expect(find.byKey(const ValueKey('value-CALIBER')), findsNothing);
+      final saved = await BallisticsSettingsStore.load();
+      expect(saved.useConstantCd, isFalse);
+      expect(saved.dragModel, DragModel.ra4);
+    });
+
+    testWidgets('mm toggle and click holds', (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(_app(useFps: false));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('length-mm')));
+      await tester.pumpAndSettle();
+      expect(cellValue(tester, 'SIGHT HT'), '50.0'); // 5 cm default
+      await tester.tap(find.byKey(const ValueKey('hold-clicks')));
+      await tester.pumpAndSettle();
+      expect(find.text('CLK ↑'), findsOneWidget);
+      final saved = await BallisticsSettingsStore.load();
+      expect(saved.metricLength, MetricLength.mm);
+      expect(saved.holdUnit, HoldUnit.clicks);
+    });
+
+    testWidgets('weight edits are for this visit only', (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(_app(useFps: false));
+      await tester.pumpAndSettle();
+      expect(cellValue(tester, 'WEIGHT'), '1.175'); // 18.13 gr in g
+      await tester.tap(find.text('WEIGHT'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '0.5');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(cellValue(tester, 'WEIGHT'), '0.500');
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('ballistics_table_settings');
+      expect(raw == null || !raw.contains('eight'), isTrue);
+    });
+
+    testWidgets('in Cd mode the weight changes the table', (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(
+          _app(useFps: false, mvFps: 150 / 0.3048, weightGr: 0.5 * _grPerG));
+      await tester.pumpAndSettle();
+      await tapPreset(tester, 'airPistol10m');
+      expect(await rowCellAt(tester, 'path', '15'), '-12.0');
+      expect(rowCell(tester, 'vel', '15'), '127');
+      // Back to the top: the inputs sit above the pinned table header.
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 3000));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('WEIGHT'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '0.3');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(cellValue(tester, 'WEIGHT'), '0.300');
+      // A lighter pellet with the same Cd and caliber slows faster.
+      final vel = int.parse((await rowCellAt(tester, 'vel', '15'))!);
+      expect(vel, lessThan(127));
+      final path = double.parse(rowCell(tester, 'path', '15')!);
+      expect(path, lessThan(-12.0));
+    });
+
+    testWidgets('yards mode shows sensitivity in fps/°F and edits in it',
+        (tester) async {
+      phoneSize(tester);
+      await BallisticsSettingsStore.save(BallisticsSettings.defaults()
+          .copyWith(standardAtmosphere: false, ammoTempEnabled: true));
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ATMOSPHERE'));
+      await tester.pumpAndSettle();
+      final sens = find.text('SENSITIVITY');
+      await tester.ensureVisible(sens);
+      await tester.pumpAndSettle();
+      // 0.33 m/s per °C = 0.60 fps per °F.
+      expect(cellValue(tester, 'SENSITIVITY'), '0.60');
+      expect(find.text('fps/°F'), findsOneWidget);
+      expect(find.text('m/s/°C'), findsNothing);
+      await tester.tap(sens);
+      await tester.pumpAndSettle();
+      expect(find.text('Velocity change per °F'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '1.00');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      // 1 fps/°F = 0.3048 m/s per 5/9 °C = 0.54864 m/s/°C.
+      expect((await BallisticsSettingsStore.load()).mvTempCoefficient,
+          closeTo(0.54864, 1e-9));
+      expect(cellValue(tester, 'SENSITIVITY'), '1.00');
+    });
+
+    for (final scale in [1.0, 1.3]) {
+      testWidgets(
+          'atmosphere and click sheets fit 360 dp at text scale $scale',
+          (tester) async {
+        phoneSize(tester);
+        // The tallest atmosphere sheet: custom air and ammo temperature.
+        await BallisticsSettingsStore.save(
+            BallisticsSettings.defaults(unit: RangeUnit.metres).copyWith(
+                standardAtmosphere: false,
+                temperatureC: -10,
+                ammoTempEnabled: true,
+                mvTemperatureC: 20,
+                ammoTemperatureC: -10));
+        await tester.pumpWidget(_app(useFps: false, textScale: scale));
+        await tester.pumpAndSettle();
+        // A RenderFlex overflow fails the test on its own.
+        await tester.tap(find.text('ATMOSPHERE'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        // The last cells scroll into view and can be edited.
+        for (final label in ['AMMO TEMP', 'SENSITIVITY']) {
+          final f = find.text(label);
+          await tester.ensureVisible(f);
+          await tester.pumpAndSettle();
+          final r = tester.getRect(f);
+          expect(r.bottom, lessThanOrEqualTo(740));
+          expect(r.top, greaterThanOrEqualTo(0));
+        }
+        await tester.tap(find.text('SENSITIVITY'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), '0.40');
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+        expect((await BallisticsSettingsStore.load()).mvTempCoefficient, 0.4);
+        Navigator.of(tester.element(find.text('Standard atmosphere'))).pop();
+        await tester.pumpAndSettle();
+
+        // Click sheet: all five units on screen and selectable.
+        await tester.tap(find.text('CLICK'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        for (final u in ClickUnit.values) {
+          final f = find.byKey(ValueKey('click-${u.name}'));
+          expect(f, findsOneWidget);
+          final r = tester.getRect(f);
+          expect(r.left, greaterThanOrEqualTo(0));
+          expect(r.right, lessThanOrEqualTo(360));
+        }
+        await tester.tap(find.byKey(const ValueKey('click-mrad')));
+        await tester.pumpAndSettle();
+        expect((await BallisticsSettingsStore.load()).clickUnit,
+            ClickUnit.mrad);
+      });
+    }
   });
 }

@@ -35,6 +35,13 @@ class BallisticsException implements Exception {
 /// Everything that defines one trajectory. SI units throughout, except the
 /// BC (lb/in², as every manufacturer and chronograph quotes it) and the
 /// projectile weight (grains, as the rest of this app stores it).
+///
+/// Drag comes from one of two sources:
+/// * a BC against a standard drag function ([bc] + [dragModel]), the usual
+///   case; or
+/// * a constant drag coefficient ([constantCd] + [caliberM]), for
+///   projectiles no standard function describes, such as flat-nosed match
+///   wadcutter pellets at 10 m speeds. The weight then sets the drag too.
 class TrajectoryInput {
   /// Muzzle velocity, m/s.
   final double muzzleVelocityMs;
@@ -42,9 +49,18 @@ class TrajectoryInput {
   /// Ballistic coefficient against [dragModel], lb/in².
   final double bc;
 
+  /// Ignored when [constantCd] is set.
   final DragModel dragModel;
 
-  /// Projectile weight, grains. Only used for energy.
+  /// When set, drag uses this constant drag coefficient (referenced to the
+  /// frontal area of a [caliberM] circle) instead of [bc] and [dragModel].
+  final double? constantCd;
+
+  /// Projectile diameter, m. Needed only with [constantCd].
+  final double? caliberM;
+
+  /// Projectile weight, grains. Only used for energy, except with
+  /// [constantCd], where it also sets the drag deceleration.
   final double bulletWeightGrains;
 
   /// Height of the sight line above the bore axis at the muzzle, m.
@@ -68,18 +84,33 @@ class TrajectoryInput {
     required this.zeroRangeM,
     this.crosswindMs = 0,
     this.atmosphere = Atmosphere.icao,
+    this.constantCd,
+    this.caliberM,
   });
+
+  bool get usesConstantCd => constantCd != null;
 
   /// Throws [BallisticsException] if the input cannot be solved.
   void validate() {
     if (!muzzleVelocityMs.isFinite || muzzleVelocityMs <= 0) {
       throw const BallisticsException('Muzzle velocity must be above zero.');
     }
-    if (!bc.isFinite || bc <= 0) {
-      throw const BallisticsException('BC must be above zero.');
-    }
-    if (!hasDragTable(dragModel)) {
-      throw BallisticsException(unsupportedDragModelReason(dragModel)!);
+    final cd = constantCd;
+    if (cd != null) {
+      if (!cd.isFinite || cd <= 0) {
+        throw const BallisticsException('Cd must be above zero.');
+      }
+      final d = caliberM;
+      if (d == null || !d.isFinite || d <= 0) {
+        throw const BallisticsException('Caliber must be above zero.');
+      }
+    } else {
+      if (!bc.isFinite || bc <= 0) {
+        throw const BallisticsException('BC must be above zero.');
+      }
+      if (!hasDragTable(dragModel)) {
+        throw BallisticsException(unsupportedDragModelReason(dragModel)!);
+      }
     }
     if (!bulletWeightGrains.isFinite || bulletWeightGrains <= 0) {
       throw const BallisticsException('Projectile weight must be above zero.');
@@ -211,7 +242,10 @@ class TrajectoryTable {
 /// The projectile is a point acted on by gravity and by drag along its
 /// velocity relative to the air: a = -ρ·Cd(M)·π/(8·BC)·|v_rel|·v_rel − g,
 /// where Cd(M) is the standard drag function of the BC's model, ρ the air
-/// density and BC is in kg/m². The equations are integrated in time with
+/// density and BC is in kg/m². With a constant Cd the same law is used with
+/// BC replaced by the projectile's sectional density m/d² (form factor 1)
+/// and Cd(M) by the constant, i.e. a = -ρ·Cd·(π·d²/4)/(2·m)·|v_rel|·v_rel.
+/// Mach is always v_rel over the speed of sound at the air temperature. The equations are integrated in time with
 /// classic fourth-order Runge-Kutta at a small fixed step. Values at each
 /// requested range are taken by cubic Hermite interpolation inside the
 /// integration step that crosses that range (positions with their
@@ -233,6 +267,7 @@ class TrajectorySolver {
   final double _dt;
   final double _rho;
   final double _sound;
+  /// BC in kg/m², or the sectional density m/d² in constant-Cd mode.
   final double _bcSi;
 
   /// [timeStepS] defaults to the time the projectile takes to fly 0.5 m at
@@ -245,8 +280,17 @@ class TrajectorySolver {
                 : 1e-3),
         _rho = input.atmosphere.densityKgM3,
         _sound = input.atmosphere.speedOfSoundMs,
-        _bcSi = input.bc * BallisticUnits.kgM2PerLbIn2 {
+        _bcSi = input.constantCd != null
+            ? _sectionalDensity(input)
+            : input.bc * BallisticUnits.kgM2PerLbIn2 {
     input.validate();
+  }
+
+  static double _sectionalDensity(TrajectoryInput input) {
+    final d = input.caliberM ?? 0;
+    final m = input.bulletWeightGrains * BallisticUnits.kgPerGrain;
+    // Validation (run next) rejects d <= 0; avoid a division by zero first.
+    return d > 0 ? m / (d * d) : double.nan;
   }
 
   double? _launchAngle;
@@ -399,7 +443,8 @@ class TrajectorySolver {
     final ry = s.vy;
     final rz = s.vz - input.crosswindMs;
     final speed = sqrt(rx * rx + ry * ry + rz * rz);
-    final cd = standardDragCoefficient(input.dragModel, speed / _sound);
+    final cd = input.constantCd ??
+        standardDragCoefficient(input.dragModel, speed / _sound);
     final k = _rho * cd * pi / (8 * _bcSi) * speed;
     return _State(s.vx, s.vy, s.vz, -k * rx, -k * ry - _g, -k * rz);
   }

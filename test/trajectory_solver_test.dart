@@ -154,18 +154,43 @@ void main() {
       expect(standardDragCoefficient(DragModel.g7, 9), 0.1618);
     });
 
-    test('G1 and G7 have tables; GA and RA4 are refused with a reason', () {
-      expect(hasDragTable(DragModel.g1), isTrue);
-      expect(hasDragTable(DragModel.g7), isTrue);
+    test('every DragModel has a table, so none is refused', () {
       expect(dragTableFor(DragModel.g1), hasLength(79 * 2));
       expect(dragTableFor(DragModel.g7), hasLength(84 * 2));
-      for (final m in [DragModel.ga, DragModel.ra4]) {
-        expect(hasDragTable(m), isFalse);
-        expect(dragTableFor(m), isNull);
-        expect(unsupportedDragModelReason(m), contains(m.label));
-        expect(() => standardDragCoefficient(m, 0.5), throwsUnsupportedError);
+      expect(dragTableFor(DragModel.ra4), hasLength(87 * 2));
+      expect(dragTableFor(DragModel.ga), hasLength(41 * 2));
+      for (final m in DragModel.values) {
+        expect(hasDragTable(m), isTrue, reason: m.label);
+        expect(unsupportedDragModelReason(m), isNull, reason: m.label);
       }
-      expect(unsupportedDragModelReason(DragModel.g1), isNull);
+    });
+
+    test('RA4 points match JBM ra4.txt', () {
+      expect(standardDragCoefficient(DragModel.ra4, 0), 0.2283);
+      expect(standardDragCoefficient(DragModel.ra4, 0.9), 0.2604);
+      expect(standardDragCoefficient(DragModel.ra4, 1.0), 0.3975);
+      expect(standardDragCoefficient(DragModel.ra4, 1.15), 0.5943);
+      expect(standardDragCoefficient(DragModel.ra4, 4.0), 0.4969);
+      expect(standardDragCoefficient(DragModel.ra4, 6), 0.4969); // clamped
+    });
+
+    test('GA points match ChairGun Pro 4.x built-in GA, not the Strelok export', () {
+      expect(standardDragCoefficient(DragModel.ga, 0), 0.2442);
+      expect(standardDragCoefficient(DragModel.ga, 0.5), 0.1880);
+      // The Strelok export has 0.241 here; ChairGun 4.x's built-in GA 0.2601.
+      expect(standardDragCoefficient(DragModel.ga, 0.8), 0.2601);
+      expect(standardDragCoefficient(DragModel.ga, 1.0), 0.4901);
+      expect(standardDragCoefficient(DragModel.ga, 0.45),
+          closeTo((0.1928 + 0.1880) / 2, 1e-12));
+    });
+
+    test('tables are strictly increasing in Mach', () {
+      for (final m in DragModel.values) {
+        final t = dragTableFor(m)!;
+        for (var i = 2; i < t.length; i += 2) {
+          expect(t[i], greaterThan(t[i - 2]), reason: '${m.label} @ $i');
+        }
+      }
     });
   });
 
@@ -463,8 +488,6 @@ void main() {
       'NaN BC': withChange(bc: double.nan),
       'zero weight': withChange(weight: 0),
       'zero zero range': withChange(zero: 0),
-      'GA model': withChange(model: DragModel.ga),
-      'RA4 model': withChange(model: DragModel.ra4),
     };
     bad.forEach((label, input) {
       test('rejects $label', () {
@@ -473,12 +496,39 @@ void main() {
       });
     });
 
-    test('unsupported model message names the model', () {
-      try {
-        TrajectorySolver(withChange(model: DragModel.ga));
-        fail('expected BallisticsException');
-      } on BallisticsException catch (e) {
-        expect(e.message, contains('GA'));
+    test('GA and RA4 BCs now solve', () {
+      for (final m in [DragModel.ga, DragModel.ra4]) {
+        final rows = TrajectorySolver(withChange(model: m))
+            .table(stepM: 10, maxRangeM: 20)
+            .rows;
+        expect(rows, hasLength(3), reason: m.label);
+        expect(rows.last.velocityMs, lessThan(rows.first.velocityMs));
+      }
+    });
+
+    TrajectoryInput cd({double? cd = 0.56, double? caliber = 0.0045}) =>
+        TrajectoryInput(
+          muzzleVelocityMs: 150,
+          bc: 0, // ignored in constant-Cd mode
+          dragModel: DragModel.g1,
+          constantCd: cd,
+          caliberM: caliber,
+          bulletWeightGrains: 7.7,
+          sightHeightM: 0.015,
+          zeroRangeM: 10,
+        );
+
+    test('constant-Cd mode ignores BC and checks Cd and caliber', () {
+      expect(() => TrajectorySolver(cd()), returnsNormally);
+      for (final bad in [
+        cd(cd: 0),
+        cd(cd: -1),
+        cd(cd: double.nan),
+        cd(caliber: null),
+        cd(caliber: 0),
+      ]) {
+        expect(() => TrajectorySolver(bad),
+            throwsA(isA<BallisticsException>()));
       }
     });
 
@@ -488,6 +538,117 @@ void main() {
           throwsA(isA<BallisticsException>()));
       expect(() => s.table(stepM: 1, maxRangeM: 0),
           throwsA(isA<BallisticsException>()));
+    });
+  });
+
+  group('.22 LR at 50 m and 10 m pellets', () {
+    // ELEY's published .22 LR BC: 0.112 RA4, 40 gr.
+    TrajectoryInput rimfire(
+            {double mv = 335, double tempC = -10, double wind = 0}) =>
+        TrajectoryInput(
+          muzzleVelocityMs: mv,
+          bc: 0.112,
+          dragModel: DragModel.ra4,
+          bulletWeightGrains: 40,
+          sightHeightM: 0.040,
+          zeroRangeM: 50,
+          crosswindMs: wind,
+          atmosphere: Atmosphere(temperatureC: tempC, pressureHpa: 1013.25),
+        );
+
+    test('Mach uses the air temperature', () {
+      final cold = TrajectorySolver(rimfire()).solveAt([0]).rows.first;
+      final warm =
+          TrajectorySolver(rimfire(tempC: 20)).solveAt([0]).rows.first;
+      // Speed of sound: 325.2 m/s at -10 °C, 343.2 m/s at +20 °C.
+      expect(cold.mach, closeTo(335 / 325.2, 0.001));
+      expect(warm.mach, closeTo(335 / 343.2, 0.001));
+    });
+
+    test('crossing Mach 1 in cold air is smooth', () {
+      // 335 m/s at -10 °C starts at Mach 1.03 and is subsonic by ~10 m.
+      final rows = TrajectorySolver(rimfire())
+          .table(stepM: 0.25, maxRangeM: 50)
+          .rows;
+      expect(rows.first.mach, greaterThan(1));
+      expect(rows.last.mach, lessThan(1));
+      // Velocity loss per 0.25 m changes gradually: no jump at Mach 1.
+      final loss = [
+        for (var i = 1; i < rows.length; i++)
+          rows[i - 1].velocityMs - rows[i].velocityMs
+      ];
+      for (var i = 1; i < loss.length; i++) {
+        expect(loss[i], greaterThan(0));
+        expect((loss[i] - loss[i - 1]).abs(), lessThan(0.02),
+            reason: 'at ${rows[i].rangeM} m');
+      }
+    });
+
+    test('cold air drifts more: wind drift at 50 m', () {
+      double drift(double tempC) => TrajectorySolver(
+              rimfire(tempC: tempC, wind: 4, mv: 327))
+          .solveAt([50])
+          .rows
+          .first
+          .windageM;
+      // Denser air and a higher Mach both add drag in the cold.
+      expect(drift(-10), greaterThan(drift(20)));
+    });
+
+    test('drift is to the right, linear in wind, held into the wind', () {
+      final one = TrajectorySolver(rimfire(wind: 1)).solveAt([50]).rows.first;
+      final four = TrajectorySolver(rimfire(wind: 4)).solveAt([50]).rows.first;
+      expect(one.windageM, greaterThan(0));
+      expect(four.windageM / one.windageM, closeTo(4, 0.01));
+      expect(one.windageHoldMrad!, closeTo(one.windageM / 50 * 1000, 1e-3));
+    });
+
+    test('constant Cd: drag scales with Cd·d²/m', () {
+      TrajectoryInput pellet({double cd = 0.56, double gr = 7.716}) =>
+          TrajectoryInput(
+            muzzleVelocityMs: 150,
+            bc: 0,
+            dragModel: DragModel.g1,
+            constantCd: cd,
+            caliberM: 0.0045,
+            bulletWeightGrains: gr,
+            sightHeightM: 0.015,
+            zeroRangeM: 10,
+          );
+      double v10(TrajectoryInput i) =>
+          TrajectorySolver(i).solveAt([10]).rows.first.velocityMs;
+      // Doubling Cd and doubling mass cancel.
+      expect(v10(pellet(cd: 1.12, gr: 2 * 7.716)), closeTo(v10(pellet()), 1e-9));
+      expect(v10(pellet(cd: 0.63)), lessThan(v10(pellet())));
+    });
+
+    test('at 10 m the drag model hardly matters: GA vs constant Cd', () {
+      // A 0.50 g wadcutter at 150 m/s, 15 mm sight, 10 m zero. GA BC 0.012
+      // gives nearly the same 10 m velocity as Cd 0.56; the path at 5 m
+      // then agrees to 0.01 mm, so the curve's shape is irrelevant here.
+      const grains = 0.5 / 0.06479891;
+      final cd = TrajectorySolver(const TrajectoryInput(
+        muzzleVelocityMs: 150,
+        bc: 0,
+        dragModel: DragModel.g1,
+        constantCd: 0.56,
+        caliberM: 0.0045,
+        bulletWeightGrains: grains,
+        sightHeightM: 0.015,
+        zeroRangeM: 10,
+      )).table(stepM: 1, maxRangeM: 10);
+      final ga = TrajectorySolver(const TrajectoryInput(
+        muzzleVelocityMs: 150,
+        bc: 0.012,
+        dragModel: DragModel.ga,
+        bulletWeightGrains: grains,
+        sightHeightM: 0.015,
+        zeroRangeM: 10,
+      )).table(stepM: 1, maxRangeM: 10);
+      expect(cd.rows.last.velocityMs, closeTo(ga.rows.last.velocityMs, 0.1));
+      for (var i = 0; i <= 10; i++) {
+        expect(cd.rows[i].pathM, closeTo(ga.rows[i].pathM, 0.00002));
+      }
     });
   });
 }

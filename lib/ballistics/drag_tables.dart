@@ -15,21 +15,60 @@
 /// labels them public domain. That crate is MIT OR Apache-2.0. No code or
 /// data here was taken from GPL/LGPL projects.
 ///
-/// GA (the airgun-pellet model ChairGun, Strelok and the FX chronographs
-/// fit against) and RA4 (.22 rimfire) have **no table here**. Neither has a
-/// public table with clear provenance or licence: GA came out of ChairGun
-/// and only circulates as unlicensed reposts, and RA4 was only ever
-/// distributed as a JBM text file with no stated origin. A BC the
-/// chronograph reports against either is refused with a clear message
+/// RA4 is the .22 rimfire reference function. Source: JBM Ballistics'
+/// drag-function file `ra4.txt`, read from the Wayback Machine copy
+/// https://web.archive.org/web/20231119224435id_/https://www.jbmballistics.com/ballistics/downloads/text/ra4.txt
+/// (the live JBM path now returns 404). 87 Mach points, 0 to 4.0, sha256 of
+/// the archived file 1b9fb011d01ef8284e0c4824380e97a266a8687e094b7c5e8e17714214de6dcd.
+/// Cross-checked point by point, all identical: `ballistics-engine` 0.50.1
+/// `data/ra4.csv` (MIT OR Apache-2.0, itself copied from JBM),
+/// gehtsoft-usa/BallisticCalculator1 `RA4DragTable.cs` and py-ballisticcalc
+/// `TableRA4` (both LGPL; only compared, nothing copied), and the RA4 column
+/// compiled into Hawke ChairGun Pro (at every 0.1 Mach). These copies all
+/// appear to descend from the JBM file, so they show transcription fidelity,
+/// not an independent measurement. The curve's origin is undocumented:
+/// JBM never stated it, `ballistics-engine` calls it the "British RA 1929
+/// reference function" and py-ballisticcalc calls it ".22LR 40gr". ELEY
+/// publishes BC 0.112 against RA4 for its 40 gr lead round-nose .22 LR,
+/// whose sectional density is 0.114 lb/in², so RA4 behaves as a .22 LR
+/// round-nose curve with a form factor near 1. Licence: none stated.
+///
+/// GA is the airgun diabolo-pellet model that originated in Hawke's
+/// ChairGun Pro; the FX True Ballistic can report BCs against "GA" (FX does
+/// not publish which GA table its firmware uses). ChairGun's own label is
+/// "GA - Contender for Round-nosed diabolo Airgun pellets". Source: the `Cd`
+/// table compiled into ChairGun Pro, as redistributed by the ChairGun "User
+/// Supported Edition" (https://github.com/chairgun-use/chairgun-use.github.io,
+/// `downloads/ChairGun-USE-ALL.zip`, `ChairGunJ8.jar`, class `cg4.Global`,
+/// field `Cd`, column 2; the `ChairGunJ9P.jar` build carries the same
+/// column). The same table holds G1, G7, RA4 and other columns, which
+/// match the standard tables, confirming the column order. 41 points, Mach 0
+/// to 4.0 on a 0.1 grid. ChairGun interpolates it linearly, as we do. The
+/// table reproduces the GA trajectory in Hawke's own ChairGun Pro 4.3.1 help
+/// file to 0.01 in (see `test/vectors/trajectories.json`).
+///
+/// A different table circulates as a Strelok Pro export headed "Chairgun GA
+/// retardation table for Diabolo Airgun Pellet" (gatewaytoairguns.org topic
+/// 159961 and airgunnation.com, July 2019). It is not ChairGun Pro 4.x's
+/// built-in GA (it may be an older ChairGun table): it is 1.015 times
+/// ChairGun's editable `CustomProfile.pro` default curve, 7 % lower at
+/// Mach 0.8, and misses the ChairGun 4.3.1 table by 0.42 in at 100 yd. It
+/// is not used.
+///
+/// Licence and provenance for GA are unclear: ChairGun Pro is freeware from
+/// Hawke (Deben Group) with no data licence, and these numbers were read
+/// from its compiled program. The project owner accepted that for this
+/// non-commercial, educational app; upstream may decide otherwise.
+///
+/// A drag model without a table is refused with a clear message
 /// (`unsupportedDragModelReason`) instead of being silently solved as G1.
-/// Supporting one later means adding its table to `_tables` and nothing
-/// else.
+/// Every `DragModel` now has one.
 library;
 
 import '../models/drag_model.dart';
 
 /// The Mach/Cd table for [model] as flat (Mach, Cd) pairs, or null when
-/// this app has no table for it (GA, RA4).
+/// this app has no table for it.
 List<double>? dragTableFor(DragModel model) => _tables[model];
 
 /// Whether the solver can solve a BC expressed in [model].
@@ -38,12 +77,12 @@ bool hasDragTable(DragModel model) => _tables.containsKey(model);
 /// Why [model] cannot be solved, phrased for the user; null when it can.
 String? unsupportedDragModelReason(DragModel model) => hasDragTable(model)
     ? null
-    : '${model.label} drag tables are not included yet: no published '
-        '${model.label} table with clear licensing was found. Use a G1 or '
-        'G7 BC instead.';
+    : '${model.label} drag tables are not included in this app. Use a '
+        'BC in another drag model instead.';
 
 /// Standard drag coefficient of [model] at [mach], linearly interpolated
-/// between table points and clamped to the table's ends (Mach 0 and 5).
+/// between table points and clamped to the table's ends (Mach 0 and 5 for
+/// G1/G7, 4 for RA4 and GA).
 ///
 /// Throws [UnsupportedError] for a model without a table; callers check
 /// [hasDragTable] first.
@@ -77,6 +116,8 @@ double standardDragCoefficient(DragModel model, double mach) {
 const Map<DragModel, List<double>> _tables = {
   DragModel.g1: _g1,
   DragModel.g7: _g7,
+  DragModel.ra4: _ra4,
+  DragModel.ga: _ga,
 };
 
 /// G1 standard drag function: Mach, Cd pairs (see provenance above).
@@ -118,4 +159,40 @@ const List<double> _g7 = [
   3.20, 0.2313, 3.30, 0.2258, 3.40, 0.2205, 3.50, 0.2154, 3.60, 0.2106,
   3.70, 0.2060, 3.80, 0.2017, 3.90, 0.1975, 4.00, 0.1935, 4.20, 0.1861,
   4.40, 0.1793, 4.60, 0.1730, 4.80, 0.1672, 5.00, 0.1618,
+];
+
+/// RA4 .22 rimfire drag function: Mach, Cd pairs (see provenance above).
+const List<double> _ra4 = [
+  0.000, 0.2283, 0.050, 0.2283, 0.100, 0.2282, 0.150, 0.2281, 0.200, 0.2281, //
+  0.250, 0.2281, 0.300, 0.2281, 0.350, 0.2281, 0.400, 0.2281, 0.450, 0.2281,
+  0.500, 0.2281, 0.550, 0.2281, 0.600, 0.2281, 0.650, 0.2281, 0.700, 0.2288,
+  0.725, 0.2296, 0.750, 0.2307, 0.775, 0.2320, 0.800, 0.2334, 0.825, 0.2359,
+  0.850, 0.2389, 0.875, 0.2480, 0.900, 0.2604, 0.925, 0.2819, 0.950, 0.3111,
+  0.975, 0.3496, 1.000, 0.3975, 1.025, 0.4530, 1.050, 0.5010, 1.075, 0.5476,
+  1.100, 0.5719, 1.125, 0.5895, 1.150, 0.5943, 1.175, 0.5933, 1.200, 0.5881,
+  1.225, 0.5810, 1.250, 0.5736, 1.275, 0.5690, 1.300, 0.5651, 1.325, 0.5629,
+  1.350, 0.5609, 1.375, 0.5591, 1.400, 0.5575, 1.425, 0.5558, 1.450, 0.5543,
+  1.475, 0.5527, 1.500, 0.5513, 1.525, 0.5499, 1.550, 0.5485, 1.575, 0.5472,
+  1.600, 0.5460, 1.625, 0.5449, 1.650, 0.5438, 1.675, 0.5428, 1.700, 0.5419,
+  1.725, 0.5410, 1.750, 0.5401, 1.775, 0.5393, 1.800, 0.5385, 1.825, 0.5377,
+  1.850, 0.5369, 1.875, 0.5361, 1.900, 0.5354, 1.925, 0.5346, 1.950, 0.5338,
+  2.000, 0.5323, 2.100, 0.5294, 2.200, 0.5267, 2.300, 0.5240, 2.400, 0.5216,
+  2.500, 0.5193, 2.600, 0.5170, 2.650, 0.5160, 2.700, 0.5149, 2.800, 0.5129,
+  2.900, 0.5109, 3.000, 0.5091, 3.100, 0.5074, 3.200, 0.5058, 3.300, 0.5043,
+  3.400, 0.5029, 3.500, 0.5017, 3.600, 0.5006, 3.700, 0.4995, 3.800, 0.4986,
+  3.900, 0.4977, 4.000, 0.4969,
+];
+
+/// GA airgun diabolo-pellet drag function (ChairGun Pro): Mach, Cd pairs
+/// (see provenance above).
+const List<double> _ga = [
+  0.0, 0.2442, 0.1, 0.2301, 0.2, 0.2160, 0.3, 0.2036, 0.4, 0.1928, //
+  0.5, 0.1880, 0.6, 0.1937, 0.7, 0.2123, 0.8, 0.2601, 0.9, 0.3467,
+  1.0, 0.4901, 1.1, 0.5930, 1.2, 0.6411, 1.3, 0.6591, 1.4, 0.6620,
+  1.5, 0.6572, 1.6, 0.6472, 1.7, 0.6349, 1.8, 0.6210, 1.9, 0.6071,
+  2.0, 0.5932, 2.1, 0.5802, 2.2, 0.5688, 2.3, 0.5579, 2.4, 0.5481,
+  2.5, 0.5398, 2.6, 0.5328, 2.7, 0.5262, 2.8, 0.5211, 2.9, 0.5169,
+  3.0, 0.5132, 3.1, 0.5108, 3.2, 0.5082, 3.3, 0.5069, 3.4, 0.5052,
+  3.5, 0.5040, 3.6, 0.5030, 3.7, 0.5021, 3.8, 0.5018, 3.9, 0.5010,
+  4.0, 0.5008,
 ];

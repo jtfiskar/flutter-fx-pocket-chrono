@@ -70,7 +70,7 @@ void main() {
     return raw == null ? null : jsonDecode(raw) as Map<String, dynamic>;
   }
 
-  testWidgets('True Ballistic GA shots: refusal card with the G1 advice',
+  testWidgets('True Ballistic GA shots: solved directly with their GA BC',
       (tester) async {
     await openTable(tester, [
       shot(1, 880, bc: 0.031, tb: 6),
@@ -78,10 +78,10 @@ void main() {
     ]);
     expect(find.textContaining('From the chronograph: BC 0.032 GA from 2 '
         'shots'), findsOneWidget);
-    expect(find.textContaining('GA drag tables are not included'),
-        findsOneWidget);
-    expect(find.textContaining('set it to G1 (or G7)'), findsOneWidget);
-    expect(find.text('RANGE'), findsNothing);
+    expect(find.text('0.032'), findsOneWidget); // BC cell
+    expect(find.textContaining('tables are not included'), findsNothing);
+    expect(find.textContaining('set it to G1'), findsNothing);
+    expect(find.text('RANGE'), findsOneWidget);
     // Nothing was saved: the prefill is for this visit only.
     expect(await savedSettings(), isNull);
   });
