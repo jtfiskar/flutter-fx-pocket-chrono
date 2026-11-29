@@ -11,6 +11,7 @@ import '../widgets/shot_list.dart';
 import '../services/session_storage.dart';
 import '../services/target_image_store.dart';
 import '../widgets/group_analysis_card.dart';
+import '../widgets/setup_strip.dart';
 import 'ballistics_table_page.dart';
 
 /// Format a single shot's energy using a session's saved bullet weight.
@@ -74,7 +75,7 @@ class SessionDetailPage extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                 children: [
-                  _headerCard(session),
+                  _headerCard(context, session, appState),
                   const SizedBox(height: 12),
                   _avgVelocityHero(session, appState),
                   const SizedBox(height: 12),
@@ -175,9 +176,18 @@ class SessionDetailPage extends StatelessWidget {
             onSelected: (value) {
               if (value == 'delete') {
                 _confirmDelete(context, appState, session);
+              } else if (value == 'setup') {
+                _editSetup(context, appState, session);
               }
             },
             itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'setup',
+                child: Text(
+                  'Edit rifle & ammo',
+                  style: TextStyle(color: AppColors.textPrimary),
+                ),
+              ),
               const PopupMenuItem(
                 value: 'delete',
                 child: Text(
@@ -192,7 +202,10 @@ class SessionDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _headerCard(Session session) {
+  Widget _headerCard(
+      BuildContext context, Session session, AppState appState) {
+    final setup = session.setup;
+    void edit() => _editSetup(context, appState, session);
     final duration = _duration(session);
     return Container(
       padding: const EdgeInsets.fromLTRB(0, 14, 14, 14),
@@ -246,6 +259,18 @@ class SessionDetailPage extends StatelessWidget {
                       Icons.fitness_center,
                       '${session.bulletWeightGrains.toStringAsFixed(1)} gr',
                     ),
+                    if (setup.rifle != null)
+                      _chip(Icons.gps_fixed, setup.rifle!, onTap: edit),
+                    if (setup.ammo != null)
+                      _chip(Icons.inventory_2_outlined, setup.ammo!,
+                          onTap: edit),
+                    if (setup.lot != null)
+                      _chip(Icons.confirmation_number_outlined,
+                          'Lot ${setup.lot}',
+                          onTap: edit),
+                    if (setup.isEmpty)
+                      _chip(Icons.add, 'Rifle & ammo',
+                          onTap: edit, accent: true),
                   ],
                 ),
               ],
@@ -256,8 +281,9 @@ class SessionDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _chip(IconData icon, String text) {
-    return Container(
+  Widget _chip(IconData icon, String text,
+      {VoidCallback? onTap, bool accent = false}) {
+    final chip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
@@ -267,17 +293,51 @@ class SessionDetailPage extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 12, color: AppColors.textTertiary),
+          Icon(icon,
+              size: 12,
+              color: accent ? AppColors.accent : AppColors.textTertiary),
           const SizedBox(width: 5),
-          Text(
-            text,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textSecondary,
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: accent ? AppColors.accent : AppColors.textSecondary,
+              ),
             ),
           ),
         ],
+      ),
+    );
+    if (onTap == null) return chip;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: chip,
+    );
+  }
+
+  /// Correct the rifle, ammo and lot recorded on [session].
+  void _editSetup(BuildContext context, AppState appState, Session session) {
+    final isCurrent = appState.currentSession?.id == session.id;
+    showDialog(
+      context: context,
+      builder: (dialogContext) => SetupDialog(
+        initial: session.setup,
+        note: isCurrent
+            ? 'This is the current session: new sessions keep it too.'
+            : 'Changes this session only.',
+        onConfirm: (setup) async {
+          final messenger = ScaffoldMessenger.of(context);
+          if (!await appState.setSessionSetup(session.id, setup)) {
+            messenger.showSnackBar(
+              const SnackBar(content: Text('Could not save the session')),
+            );
+          }
+        },
       ),
     );
   }

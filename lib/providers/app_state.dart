@@ -6,6 +6,7 @@ import '../models/broadcast_data.dart';
 import '../models/chronograph_device.dart';
 import '../models/group_analysis.dart';
 import '../models/session.dart';
+import '../models/session_setup.dart';
 import '../models/shot.dart';
 import '../services/session_storage.dart';
 import '../services/target_image_store.dart';
@@ -16,7 +17,7 @@ import '../services/target_image_store.dart';
 /// - Device connection state (via BLE broadcasts)
 /// - Current shooting session
 /// - Saved sessions history
-/// - User preferences (units, bullet weight)
+/// - User preferences (units, bullet weight, rifle and ammo)
 class AppState extends ChangeNotifier {
   AppState({TargetImageStore? imageStore})
       : imageStore = imageStore ?? TargetImageStore.instance;
@@ -89,6 +90,10 @@ class AppState extends ChangeNotifier {
   /// Bullet weight in grains (for energy calculations)
   double _bulletWeightGrains = 18.0;
 
+  /// Rifle, ammo and lot last entered. Like the bullet weight, it is kept
+  /// until changed and copied into each new session.
+  SessionSetup _setup = SessionSetup.none;
+
   /// Use FPS for velocity display (false = m/s)
   bool _useFps = true;
 
@@ -100,6 +105,9 @@ class AppState extends ChangeNotifier {
   // ============================================================
 
   static const String _bulletWeightKey = 'bullet_weight_grains';
+  static const String _setupRifleKey = 'setup_rifle';
+  static const String _setupAmmoKey = 'setup_ammo';
+  static const String _setupLotKey = 'setup_ammo_lot';
   static const String _useFpsKey = 'use_fps';
   static const String _useFtLbsKey = 'use_ftlbs';
   static const String _currentSessionIdKey = 'current_session_id';
@@ -181,6 +189,7 @@ class AppState extends ChangeNotifier {
 
   double get bulletWeightGrains => _bulletWeightGrains;
   double get bulletWeightGrams => _bulletWeightGrains * 0.0648;
+  SessionSetup get setup => _setup;
   bool get useFps => _useFps;
   bool get useFtLbs => _useFtLbs;
 
@@ -201,6 +210,11 @@ class AppState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
 
     _bulletWeightGrains = prefs.getDouble(_bulletWeightKey) ?? 18.0;
+    _setup = SessionSetup(
+      rifle: prefs.getString(_setupRifleKey),
+      ammo: prefs.getString(_setupAmmoKey),
+      lot: prefs.getString(_setupLotKey),
+    );
     _useFps = prefs.getBool(_useFpsKey) ?? true;
     _useFtLbs = prefs.getBool(_useFtLbsKey) ?? true;
     _lastConnectedDeviceId = prefs.getString(_lastConnectedDeviceIdKey);
@@ -252,6 +266,7 @@ class AppState extends ChangeNotifier {
       createdAt: DateTime.now(),
       bulletWeightGrains: _bulletWeightGrains,
       shots: [],
+      setup: _setup,
     );
 
     // Reset shot counter for new session
@@ -892,6 +907,47 @@ class AppState extends ChangeNotifier {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_bulletWeightKey, _bulletWeightGrains);
+  }
+
+  /// Set the rifle, ammo and lot being shot: kept for new sessions until
+  /// changed, and applied to the current session if there is one. Returns
+  /// false if the current session could not be saved (the setup is still
+  /// kept, and the session's next shot saves it).
+  Future<bool> setSetup(SessionSetup setup) async {
+    _setup = setup;
+    var saved = true;
+    final current = _currentSession;
+    if (current != null) {
+      // In memory first, as [setBulletWeight] does, so a shot persisted
+      // meanwhile carries the new setup rather than overwriting it.
+      _currentSession = current.copyWith(setup: setup);
+      saved = await SessionStorage.saveSession(_currentSession!);
+      if (saved) await _loadSavedSessions();
+    }
+    notifyListeners();
+
+    final prefs = await SharedPreferences.getInstance();
+    Future<void> put(String key, String? value) => value == null
+        ? prefs.remove(key)
+        : prefs.setString(key, value);
+    await put(_setupRifleKey, setup.rifle);
+    await put(_setupAmmoKey, setup.ammo);
+    await put(_setupLotKey, setup.lot);
+    return saved;
+  }
+
+  /// Correct the setup recorded on session [sessionId]. For the current
+  /// session this is [setSetup] (it is what is being shot now); for any
+  /// other it changes that session only. Returns false if the session is
+  /// unknown or could not be saved; nothing changes then.
+  Future<bool> setSessionSetup(String sessionId, SessionSetup setup) async {
+    if (_currentSession?.id == sessionId) return setSetup(setup);
+    final stored = await SessionStorage.getSession(sessionId);
+    if (stored == null) return false;
+    final saved =
+        await SessionStorage.saveSession(stored.copyWith(setup: setup));
+    if (saved) await _loadSavedSessions();
+    return saved;
   }
 
   /// Toggle velocity unit (FPS / m/s).

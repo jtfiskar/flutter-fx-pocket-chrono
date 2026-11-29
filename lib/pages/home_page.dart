@@ -13,6 +13,7 @@ import '../widgets/shot_list.dart';
 import '../widgets/device_status_bar.dart';
 import '../widgets/pairing_drawer.dart';
 import '../widgets/trend_chart.dart';
+import '../widgets/setup_strip.dart';
 import '../widgets/weight_input.dart';
 import '../services/broadcast_parser.dart';
 import '../services/pocket_pro_client.dart';
@@ -690,6 +691,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  void _showSetupDialog() {
+    final appState = context.read<AppState>();
+    showDialog(
+      context: context,
+      builder: (context) => SetupDialog(
+        initial: appState.setup,
+        note: 'Applies to the current session and is kept for new '
+            'sessions until you change it.',
+        onConfirm: (setup) => appState.setSetup(setup),
+      ),
+    );
+  }
+
   void _confirmNewSession(AppState appState) {
     if (!appState.hasActiveSession || appState.shotCount == 0) {
       appState.startNewSession();
@@ -849,6 +863,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           '${appState.bulletWeightGrains.toStringAsFixed(1)}gr',
                       onTap: () => appState.toggleEnergyUnit(),
                       onWeightTap: _showWeightDialog,
+                    ),
+                    SizedBox(height: isCompact ? 8 : 10),
+                    SetupStrip(
+                      setup: appState.setup,
+                      onTap: _showSetupDialog,
                     ),
 
                     if (session != null && session.shots.isNotEmpty) ...[

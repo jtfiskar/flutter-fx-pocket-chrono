@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'ballistic_summary.dart';
 import 'group_analysis.dart';
+import 'session_setup.dart';
 import 'shot.dart';
 
 /// Represents a shooting session with multiple shots and statistics.
@@ -23,6 +24,10 @@ class Session {
   /// Target photo and group measured on it, if the user attached one.
   final GroupAnalysis? groupAnalysis;
 
+  /// Rifle, ammunition and lot shot in this session ([SessionSetup.none]
+  /// when the user entered none).
+  final SessionSetup setup;
+
   const Session({
     required this.id,
     required this.createdAt,
@@ -30,6 +35,7 @@ class Session {
     required this.shots,
     this.name,
     this.groupAnalysis,
+    this.setup = SessionSetup.none,
   });
 
   /// Number of shots in session
@@ -151,6 +157,7 @@ class Session {
       shots: [...shots, newShot],
       name: name,
       groupAnalysis: groupAnalysis,
+      setup: setup,
     );
   }
 
@@ -161,6 +168,7 @@ class Session {
     double? bulletWeightGrains,
     List<Shot>? shots,
     String? name,
+    SessionSetup? setup,
   }) {
     return Session(
       id: id ?? this.id,
@@ -169,6 +177,7 @@ class Session {
       shots: shots ?? this.shots,
       name: name ?? this.name,
       groupAnalysis: groupAnalysis,
+      setup: setup ?? this.setup,
     );
   }
 
@@ -181,6 +190,7 @@ class Session {
       shots: shots,
       name: name,
       groupAnalysis: analysis,
+      setup: setup,
     );
   }
 
@@ -188,7 +198,8 @@ class Session {
   ///
   /// `groupAnalysis` is optional (sessions saved before it existed have
   /// none) and lenient: a malformed one reads as null instead of failing
-  /// the whole session.
+  /// the whole session. The setup keys (`rifle`, `ammo`, `ammoLot`) are
+  /// optional and lenient too; see [SessionSetup.fromJson].
   factory Session.fromJson(Map<String, dynamic> json) {
     return Session(
       id: json['id'] as String,
@@ -199,13 +210,14 @@ class Session {
           .toList(),
       name: json['name'] as String?,
       groupAnalysis: GroupAnalysis.tryParse(json['groupAnalysis']),
+      setup: SessionSetup.fromJson(json),
     );
   }
 
   /// Convert to JSON (for persistence).
   ///
-  /// `groupAnalysis` is written only when there is one, so a session
-  /// without it serialises exactly as before. Older builds ignore the
+  /// `groupAnalysis` and the setup keys are written only when present, so
+  /// a session without them serialises exactly as before. Older builds ignore the
   /// key: they still load the session, but drop the analysis (and leave
   /// its image file behind) if they re-save it.
   Map<String, dynamic> toJson() {
@@ -216,6 +228,7 @@ class Session {
       'shots': shots.map((s) => s.toJson()).toList(),
       'name': name,
       if (groupAnalysis != null) 'groupAnalysis': groupAnalysis!.toJson(),
+      ...setup.toJson(),
     };
   }
 

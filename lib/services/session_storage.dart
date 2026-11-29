@@ -161,6 +161,11 @@ class SessionStorage {
     buffer.writeln('Chrono Lite - Session Export');
     buffer.writeln('Date,${session.createdAt.toIso8601String()}');
     buffer.writeln('Bullet Weight (grains),${session.bulletWeightGrains}');
+    // Only when entered, so exports of sessions without them are unchanged.
+    final setup = session.setup;
+    if (setup.rifle != null) buffer.writeln('Rifle,${_csvText(setup.rifle!)}');
+    if (setup.ammo != null) buffer.writeln('Ammo,${_csvText(setup.ammo!)}');
+    if (setup.lot != null) buffer.writeln('Ammo Lot,${_csvText(setup.lot!)}');
     buffer.writeln('Shot Count,${session.shotCount}');
     buffer.writeln('Average (fps),${session.averageFps.toStringAsFixed(1)}');
     buffer.writeln('ES (fps),${_csvFps(session.extremeSpreadFps)}');
@@ -174,6 +179,13 @@ class SessionStorage {
     }
 
     return buffer.toString();
+  }
+
+  /// A user-typed value as one CSV field: quoted (with quotes doubled)
+  /// when it holds a comma, quote or line break, per RFC 4180.
+  static String _csvText(String value) {
+    if (!value.contains(RegExp('[",\r\n]'))) return value;
+    return '"${value.replaceAll('"', '""')}"';
   }
 
   /// CSV text for an fps value, to 0.1 fps (matching the Average/SD
