@@ -24,7 +24,7 @@ void main() {
 
   void sendGattShot(
     AppState state, {
-    int fps = 900,
+    double fps = 900,
     String remoteId = 'AA:BB:CC:DD:EE:FF',
     ChronographDeviceType kind = ChronographDeviceType.pocketPro,
   }) {
@@ -46,10 +46,24 @@ void main() {
       expect(appState.lastVelocityFps, 900);
     });
 
+    test('a fractional velocity is recorded and persisted unrounded',
+        () async {
+      // Pocket Pro sends ASCII fps like "3200.5"; this used to be rounded
+      // to an int before it reached the session.
+      await appState.startNewSession();
+      sendGattShot(appState, fps: 3200.5);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(appState.lastVelocityFps, 3200.5);
+      final stored =
+          await SessionStorage.getSession(appState.currentSession!.id);
+      expect(stored!.shots.single.velocityFps, 3200.5);
+    });
+
     test('rapid notifies are all persisted, none dropped', () async {
       await appState.startNewSession();
       for (var i = 0; i < 5; i++) {
-        sendGattShot(appState, fps: 900 + i);
+        sendGattShot(appState, fps: 900.0 + i);
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
 
@@ -75,7 +89,7 @@ void main() {
       // Queue several shots at once so the later ones wait behind the
       // earlier SharedPreferences writes on the persistence chain.
       for (var i = 0; i < 4; i++) {
-        sendGattShot(appState, fps: 900 + i);
+        sendGattShot(appState, fps: 900.0 + i);
       }
       final afterArrival = DateTime.now();
       await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -203,6 +217,20 @@ void main() {
 
       expect(appState.connectedDevice!.batteryPercent, 76);
       expect(appState.connectedDevice!.firmwareVersion, '1.4');
+    });
+  });
+
+  group('AppState velocity formatting', () {
+    test('velocity display keeps whole-unit precision', () {
+      // Shots are doubles now, but readouts show the same whole numbers
+      // they did when shots were ints.
+      expect(appState.formatVelocity(892), '892');
+      expect(appState.formatVelocity(3200.4), '3200');
+      expect(appState.formatVelocity(3200.6), '3201');
+      expect(appState.formatExtremeSpread(13), '13');
+      expect(appState.formatExtremeSpread(10.3), '10');
+      expect(appState.formatAverageVelocity(885.3333), '885');
+      expect(appState.formatStandardDeviation(5.3125), '5.3');
     });
   });
 }

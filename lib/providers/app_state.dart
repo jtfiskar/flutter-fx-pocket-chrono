@@ -147,7 +147,7 @@ class AppState extends ChangeNotifier {
   Shot? get lastShot => _currentSession?.lastShot;
 
   /// Last velocity in FPS (0 if no shots)
-  int get lastVelocityFps => lastShot?.velocityFps ?? 0;
+  double get lastVelocityFps => lastShot?.velocityFps ?? 0;
 
   /// Number of shots in current session
   int get shotCount => _currentSession?.shotCount ?? 0;
@@ -161,10 +161,10 @@ class AppState extends ChangeNotifier {
 
   double get averageFps => _currentSession?.averageFps ?? 0;
   double get averageMs => _currentSession?.averageMs ?? 0;
-  int get extremeSpreadFps => _currentSession?.extremeSpreadFps ?? 0;
+  double get extremeSpreadFps => _currentSession?.extremeSpreadFps ?? 0;
   double get standardDeviationFps => _currentSession?.standardDeviationFps ?? 0;
-  int get minFps => _currentSession?.minFps ?? 0;
-  int get maxFps => _currentSession?.maxFps ?? 0;
+  double get minFps => _currentSession?.minFps ?? 0;
+  double get maxFps => _currentSession?.maxFps ?? 0;
 
   // ============================================================
   // Getters - Preferences
@@ -272,7 +272,7 @@ class AppState extends ChangeNotifier {
   /// Called internally when a new shot is detected from device broadcasts.
   /// [previousCounter] is the counter value before this shot, used for revert on failure.
   /// Returns true if shot was successfully recorded and persisted.
-  Future<bool> _recordShot(int velocityFps, int previousCounter) async {
+  Future<bool> _recordShot(double velocityFps, int previousCounter) async {
     // Prevent concurrent recording (could happen with rapid broadcasts)
     if (_isRecordingShot) {
       debugPrint('Warning: Shot recording already in progress, skipping');
@@ -318,7 +318,7 @@ class AppState extends ChangeNotifier {
   ///
   /// Unlike _recordShot which is called from BLE broadcasts,
   /// this method doesn't track shot counters.
-  Future<bool> recordShot(int velocityFps) async {
+  Future<bool> recordShot(double velocityFps) async {
     return _recordShot(velocityFps, -1);
   }
 
@@ -424,7 +424,7 @@ class AppState extends ChangeNotifier {
         _lastShotCounter = newCounter;
 
         // Record shot async - will revert counter on failure
-        _recordShot(broadcastData.velocityFps, previousCounter).catchError((error) {
+        _recordShot(broadcastData.velocityFps.toDouble(), previousCounter).catchError((error) {
           debugPrint('Error recording shot: $error');
           // Revert counter so next broadcast can retry
           _lastShotCounter = previousCounter;
@@ -575,7 +575,7 @@ class AppState extends ChangeNotifier {
   void processGattVelocity({
     required String remoteId,
     required String name,
-    required int fps,
+    required double fps,
     ChronographDeviceType deviceType = ChronographDeviceType.pocketPro,
     int? batteryPercent,
     String? firmwareVersion,
@@ -628,7 +628,7 @@ class AppState extends ChangeNotifier {
   /// shot is appended to the session it arrived under (already flushed
   /// to storage by [startNewSession]) instead of the new one.
   Future<void> _persistGattShot(
-    int velocityFps,
+    double velocityFps,
     Session? arrivalSession,
     DateTime arrivalTime,
   ) async {
@@ -745,9 +745,10 @@ class AppState extends ChangeNotifier {
   // ============================================================
 
   /// Format velocity for display based on current unit preference.
-  String formatVelocity(int fps) {
+  /// Whole units in both fps and m/s, as before velocities became doubles.
+  String formatVelocity(double fps) {
     if (_useFps) {
-      return fps.toString();
+      return fps.toStringAsFixed(0);
     } else {
       return (fps * 0.3048).toStringAsFixed(0);
     }
@@ -763,9 +764,9 @@ class AppState extends ChangeNotifier {
   }
 
   /// Format extreme spread for display.
-  String formatExtremeSpread(int esFps) {
+  String formatExtremeSpread(double esFps) {
     if (_useFps) {
-      return esFps.toString();
+      return esFps.toStringAsFixed(0);
     } else {
       return (esFps * 0.3048).toStringAsFixed(0);
     }
@@ -781,7 +782,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// Format energy for display based on current unit preference.
-  String formatEnergy(int fps) {
+  String formatEnergy(double fps) {
     if (_useFtLbs) {
       final ftLbs = (_bulletWeightGrains * fps * fps) / 450240.0;
       return ftLbs.toStringAsFixed(1);

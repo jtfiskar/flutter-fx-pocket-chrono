@@ -56,12 +56,12 @@ class TrendChart extends StatelessWidget {
     final maxV = values.reduce((a, b) => a > b ? a : b);
 
     // Pad the value range so the polyline isn't pressed against the edges.
-    final spread = (maxV - minV).clamp(4, 9999);
+    final spread = (maxV - minV).clamp(4.0, 9999.0);
     final pad = (spread * 0.35).clamp(2.0, 20.0);
     final yMin = (meanFps - sdFps - pad).clamp(0.0, double.infinity);
     final yMax = (meanFps + sdFps + pad);
-    final yLo = yMin > minV ? minV.toDouble() - pad : yMin;
-    final yHi = yMax < maxV ? maxV.toDouble() + pad : yMax;
+    final yLo = yMin > minV ? minV - pad : yMin;
+    final yHi = yMax < maxV ? maxV + pad : yMax;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -133,7 +133,7 @@ class TrendChart extends StatelessWidget {
 }
 
 class _TrendPainter extends CustomPainter {
-  final List<int> values;
+  final List<double> values;
   final double mean;
   final double sd;
   final double yMin;
@@ -200,7 +200,7 @@ class _TrendPainter extends CustomPainter {
       final path = Path();
       for (int i = 0; i < values.length; i++) {
         final x = (i / (values.length - 1)) * chartW;
-        final y = yPx(values[i].toDouble());
+        final y = yPx(values[i]);
         if (i == 0) {
           path.moveTo(x, y);
         } else {
@@ -214,7 +214,7 @@ class _TrendPainter extends CustomPainter {
     final dotPaint = Paint()..color = AppColors.accent;
     for (int i = 0; i < values.length; i++) {
       final x = values.length == 1 ? chartW / 2 : (i / (values.length - 1)) * chartW;
-      final y = yPx(values[i].toDouble());
+      final y = yPx(values[i]);
       if (i == values.length - 1) {
         final halo = Paint()..color = AppColors.accentGlow;
         canvas.drawCircle(Offset(x, y), 6.5, halo);
