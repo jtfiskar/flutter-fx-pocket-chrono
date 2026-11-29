@@ -2,18 +2,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../providers/app_state.dart';
+import '../models/ballistic_summary.dart';
 import '../models/session.dart';
 import '../theme/app_theme.dart';
 import '../widgets/histogram.dart';
 import '../widgets/trend_chart.dart';
 import '../widgets/shot_list.dart';
 import '../services/session_storage.dart';
+import '../services/target_image_store.dart';
+import '../widgets/group_analysis_card.dart';
+import '../widgets/setup_strip.dart';
+import 'ballistics_table_page.dart';
 
 /// Format a single shot's energy using a session's saved bullet weight.
 ///
 /// `AppState.formatEnergy` calculates with the *current* global weight,
 /// which is wrong when viewing a saved session whose weight was different.
-String _formatSessionEnergy(int fps, Session session, bool useFtLbs) {
+String _formatSessionEnergy(double fps, Session session, bool useFtLbs) {
   final grains = session.bulletWeightGrains;
   if (useFtLbs) {
     return ((grains * fps * fps) / 450240.0).toStringAsFixed(1);
@@ -24,12 +29,20 @@ String _formatSessionEnergy(int fps, Session session, bool useFtLbs) {
 }
 
 /// Detailed view of a saved session: header card, average velocity hero,
-/// 6-cell stats panel, histogram, trend chart, full shot table, and
-/// export/share actions.
+/// 6-cell stats panel, downrange / ballistic block (only when the
+/// chronograph sent BC or downrange data), histogram, trend chart, full
+/// shot table, group analysis of a target photo, and export/share actions.
 class SessionDetailPage extends StatelessWidget {
   final String sessionId;
 
-  const SessionDetailPage({super.key, required this.sessionId});
+  /// How a target photo is chosen; replaced by a fake in tests.
+  final PickTargetImage pickImage;
+
+  const SessionDetailPage({
+    super.key,
+    required this.sessionId,
+    this.pickImage = pickTargetImage,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +63,7 @@ class SessionDetailPage extends StatelessWidget {
     }
 
     final values = session.shots.map((s) => s.velocityFps).toList();
+    final ballistic = session.ballisticSummary;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -61,11 +75,15 @@ class SessionDetailPage extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                 children: [
-                  _headerCard(session),
+                  _headerCard(context, session, appState),
                   const SizedBox(height: 12),
                   _avgVelocityHero(session, appState),
                   const SizedBox(height: 12),
                   _statsPanel(session, appState),
+                  if (ballistic != null) ...[
+                    const SizedBox(height: 12),
+                    _ballisticPanel(ballistic, session, appState),
+                  ],
                   if (session.shots.length >= 2) ...[
                     const SizedBox(height: 12),
                     _chartCard(
@@ -95,6 +113,16 @@ class SessionDetailPage extends StatelessWidget {
                   ],
                   const SizedBox(height: 12),
                   _shotTableCard(session, appState),
+                  if (session.shots.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _ballisticsEntry(context, session, appState),
+                  ],
+                  const SizedBox(height: 12),
+                  GroupAnalysisSection(
+                    session: session,
+                    appState: appState,
+                    pickImage: pickImage,
+                  ),
                   const SizedBox(height: 14),
                   _actionRow(context, session),
                 ],
@@ -148,9 +176,18 @@ class SessionDetailPage extends StatelessWidget {
             onSelected: (value) {
               if (value == 'delete') {
                 _confirmDelete(context, appState, session);
+              } else if (value == 'setup') {
+                _editSetup(context, appState, session);
               }
             },
             itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'setup',
+                child: Text(
+                  'Edit rifle & ammo',
+                  style: TextStyle(color: AppColors.textPrimary),
+                ),
+              ),
               const PopupMenuItem(
                 value: 'delete',
                 child: Text(
@@ -165,7 +202,10 @@ class SessionDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _headerCard(Session session) {
+  Widget _headerCard(
+      BuildContext context, Session session, AppState appState) {
+    final setup = session.setup;
+    void edit() => _editSetup(context, appState, session);
     final duration = _duration(session);
     return Container(
       padding: const EdgeInsets.fromLTRB(0, 14, 14, 14),
@@ -219,6 +259,18 @@ class SessionDetailPage extends StatelessWidget {
                       Icons.fitness_center,
                       '${session.bulletWeightGrains.toStringAsFixed(1)} gr',
                     ),
+                    if (setup.rifle != null)
+                      _chip(Icons.gps_fixed, setup.rifle!, onTap: edit),
+                    if (setup.ammo != null)
+                      _chip(Icons.inventory_2_outlined, setup.ammo!,
+                          onTap: edit),
+                    if (setup.lot != null)
+                      _chip(Icons.confirmation_number_outlined,
+                          'Lot ${setup.lot}',
+                          onTap: edit),
+                    if (setup.isEmpty)
+                      _chip(Icons.add, 'Rifle & ammo',
+                          onTap: edit, accent: true),
                   ],
                 ),
               ],
@@ -229,8 +281,9 @@ class SessionDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _chip(IconData icon, String text) {
-    return Container(
+  Widget _chip(IconData icon, String text,
+      {VoidCallback? onTap, bool accent = false}) {
+    final chip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
@@ -240,17 +293,51 @@ class SessionDetailPage extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 12, color: AppColors.textTertiary),
+          Icon(icon,
+              size: 12,
+              color: accent ? AppColors.accent : AppColors.textTertiary),
           const SizedBox(width: 5),
-          Text(
-            text,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textSecondary,
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: accent ? AppColors.accent : AppColors.textSecondary,
+              ),
             ),
           ),
         ],
+      ),
+    );
+    if (onTap == null) return chip;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: chip,
+    );
+  }
+
+  /// Correct the rifle, ammo and lot recorded on [session].
+  void _editSetup(BuildContext context, AppState appState, Session session) {
+    final isCurrent = appState.currentSession?.id == session.id;
+    showDialog(
+      context: context,
+      builder: (dialogContext) => SetupDialog(
+        initial: session.setup,
+        note: isCurrent
+            ? 'This is the current session: new sessions keep it too.'
+            : 'Changes this session only.',
+        onConfirm: (setup) async {
+          final messenger = ScaffoldMessenger.of(context);
+          if (!await appState.setSessionSetup(session.id, setup)) {
+            messenger.showSnackBar(
+              const SnackBar(content: Text('Could not save the session')),
+            );
+          }
+        },
       ),
     );
   }
@@ -438,6 +525,140 @@ class SessionDetailPage extends StatelessWidget {
     );
   }
 
+  /// BC and fitted downrange velocities, same cell grid as [_statsPanel].
+  ///
+  /// The BC row shows the mean only when every counted BC shot was fitted
+  /// against the same drag model; BCs under different models are in
+  /// different units, so a mixed session says "Mixed" instead of averaging
+  /// them. Which BCs count is [BallisticSummary.isMeasuredBc] (True
+  /// Ballistic fits only, for now).
+  /// One AVG / SD / ES row per distance that has data.
+  Widget _ballisticPanel(
+    BallisticSummary summary,
+    Session session,
+    AppState appState,
+  ) {
+    final unit = appState.velocityUnitLabel;
+    final rows = <Widget>[];
+    if (summary.bcShotCount > 0) {
+      rows.add(IntrinsicHeight(
+        child: Row(
+          children: [
+            Expanded(
+              child: _cell(
+                'AVG BC',
+                summary.meanBc?.toStringAsFixed(3) ?? '—',
+                '',
+                accent: AppColors.accentSoft,
+              ),
+            ),
+            _sep(),
+            Expanded(
+              child: _cell(
+                'DRAG MODEL',
+                summary.mixedDragModels
+                    ? 'Mixed'
+                    : summary.dragModel?.label ?? '—',
+                '',
+              ),
+            ),
+          ],
+        ),
+      ));
+    }
+    summary.downrange.forEach((metres, stats) {
+      if (rows.isNotEmpty) {
+        rows.add(Container(height: 1, color: AppColors.border));
+      }
+      final hasSpread = stats.count >= 2;
+      rows.add(IntrinsicHeight(
+        child: Row(
+          children: [
+            Expanded(
+              child: _cell(
+                '$metres M AVG',
+                appState.formatAverageVelocity(stats.meanFps),
+                unit,
+              ),
+            ),
+            _sep(),
+            Expanded(
+              child: _cell(
+                '$metres M SD',
+                hasSpread
+                    ? appState.formatStandardDeviation(stats.sdFps)
+                    : '—',
+                unit,
+                accent: AppColors.good,
+              ),
+            ),
+            _sep(),
+            Expanded(
+              child: _cell(
+                '$metres M ES',
+                hasSpread ? appState.formatExtremeSpread(stats.esFps) : '—',
+                unit,
+                accent: AppColors.accentSoft,
+              ),
+            ),
+          ],
+        ),
+      ));
+    });
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+            child: Row(
+              children: [
+                const Text(
+                  'DOWNRANGE / BALLISTIC',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                    letterSpacing: 1.4,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  _ballisticMeta(summary, session),
+                  style: const TextStyle(
+                    fontFamily: AppFonts.mono,
+                    fontSize: 10,
+                    color: AppColors.textTertiary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ...rows,
+        ],
+      ),
+    );
+  }
+
+  /// "BC 12/14 shots" style coverage note: how many shots the BC row is
+  /// built from, since a chronograph sends a BC only for shots it could
+  /// fit.
+  String _ballisticMeta(BallisticSummary summary, Session session) {
+    if (summary.bcShotCount > 0) {
+      return 'BC ${summary.bcShotCount}/${session.shotCount} shots';
+    }
+    final n = summary.downrange.values.map((s) => s.count).reduce(
+          (a, b) => a > b ? a : b,
+        );
+    return '$n/${session.shotCount} shots';
+  }
+
   Widget _cell(String label, String value, String unit, {Color? accent}) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
@@ -534,8 +755,9 @@ class SessionDetailPage extends StatelessWidget {
     final last = session.shots.last.velocityFps;
     final drift = last - first;
     final sign = drift > 0 ? '+' : drift < 0 ? '−' : '±';
-    final magnitude =
-        appState.useFps ? drift.abs() : (drift.abs() * 0.3048).round();
+    final magnitude = appState.useFps
+        ? drift.abs().toStringAsFixed(0)
+        : (drift.abs() * 0.3048).toStringAsFixed(0);
     return 'drift $sign$magnitude ${appState.velocityUnitLabel}';
   }
 
@@ -596,6 +818,74 @@ class SessionDetailPage extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Entry point to the trajectory table, fed from this session's average
+  /// velocity (unrounded) and bullet weight, and prefilled with the BC and
+  /// drag model the chronograph measured, if any ([Session.ballisticHint]).
+  Widget _ballisticsEntry(
+      BuildContext context, Session session, AppState appState) {
+    final hint = session.ballisticHint;
+    return Material(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => BallisticsTablePage(
+              muzzleVelocityFps: session.averageFps,
+              bulletWeightGrains: session.bulletWeightGrains,
+              title: session.displayTitle,
+              useFps: appState.useFps,
+              useFtLbs: appState.useFtLbs,
+              initialBc: hint?.bc,
+              initialDragModel: hint?.dragModel,
+              prefillShotCount: hint?.shotCount,
+            ),
+          ),
+        ),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.timeline, size: 18, color: AppColors.accent),
+              SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'BALLISTICS TABLE',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                        letterSpacing: 1.4,
+                      ),
+                    ),
+                    SizedBox(height: 3),
+                    Text(
+                      'Drop, hold and energy from the average velocity',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right, color: AppColors.textTertiary),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -30,6 +30,10 @@
 	<string>This app uses Bluetooth to receive velocity data from a chronograph device.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>This app uses Bluetooth to receive velocity data from a chronograph device.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo of a target to measure the group.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose a photo of a target to measure the group.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>This app needs location access for Bluetooth scanning on some devices.</string>
 	<key>UIApplicationSceneManifest</key>
