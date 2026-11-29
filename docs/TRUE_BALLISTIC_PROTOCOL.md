@@ -130,9 +130,16 @@ Worked example: raw `0x02 0x34 0xC7` = 144583 → 63195 Hz → 900.02 m/s →
 
 Newer firmware adds a plain-text characteristic so integrators can get
 downrange velocities without re-fitting the `0x0C` polynomial. It fires right
-after the `0x1624` packet for the same shot.
+after the `0x1624` packet for the same shot (seen on replays).
 
 * Payload is ASCII, format `%05u-%05u-%05u`, 17 characters.
+  Chrono Lite ignores trailing NUL bytes and surrounding whitespace, and
+  requires each field to be exactly five digits (no sign).
+* On a real unit, both a **read** and **notifications** carried the string
+  wrapped in literal double quotes: `"10297-00000-00000"`, 19 bytes. This was
+  observed on device replays; it has not yet been seen on a live shot with a
+  BC fit. Chrono Lite's parser accepts the string with or without one
+  surrounding pair.
 * Fields are velocity at **0 m, 50 m and 100 m**, in **tenths of fps**,
   zero-padded to five digits. Distances are fixed in firmware and do not
   follow the device's display-distance settings.
@@ -245,9 +252,14 @@ Typical exchange:
    The second line only appears on firmware that has the `0x162B`
    characteristic.
 
-The BC and downrange values are parsed and exposed on the client
-(`TrueBallisticShot.bc`, `.dragModel`, `TrueBallisticClient.downrangeStream`)
-but Chrono Lite does not display them. They are there for you to build on.
+Chrono Lite stores the BC, drag model and 50 / 100 m velocities with each
+shot and summarises them in a "Downrange / ballistic" block on the session
+detail page. The 50 / 100 m string carries no shot id, so it is attached to
+the shot that arrived just before it (within 2 s, and only when its 0 m field
+is within 0.5 % or 2 fps, whichever is larger, of that shot's velocity). This
+relies on the shot-then-string order described in §4, observed on device
+replays but not yet on a live shot with a BC fit. On the client they are
+`TrueBallisticShot.bc`, `.dragModel` and `TrueBallisticClient.downrangeStream`.
 
 ### With a generic BLE tool
 

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:chrono_lite/models/drag_model.dart';
 import 'package:chrono_lite/models/session.dart';
 import 'package:chrono_lite/models/shot.dart';
 import 'package:chrono_lite/services/session_storage.dart';
@@ -534,6 +535,207 @@ void main() {
       lines = SessionStorage.exportToCsv(csvSession([900.1, 900.1 + 12.000000000000227]))
           .split('\n');
       expect(lines[5], 'ES (fps),12');
+    });
+  });
+
+  group('Stored-format compatibility (ballistic fields)', () {
+    // A True Ballistic session: two shots with a BC fit (GA, as on the
+    // captured unit) and fitted downrange velocities, one 0x0C shot with
+    // neither. Plus a Pocket Pro shot with its own bc_type.
+    Session ballisticSession() => Session(
+          id: 'tb-session',
+          createdAt: DateTime(2026, 11, 29, 2, 39),
+          bulletWeightGrains: 18.13,
+          name: 'TB',
+          shots: [
+            Shot(
+              number: 1,
+              velocityFps: 313.935 / 0.3048, // captured_40
+              timestamp: DateTime(2026, 11, 29, 2, 39, 32),
+              bc: 0.12398099899291992, // float32 0x3DFDE991 as a double
+              dragModelId: 6,
+              velocity50mFps: 1001.2,
+              velocity100mFps: 974.6,
+            ),
+            Shot(
+              number: 2,
+              velocityFps: 1043,
+              timestamp: DateTime(2026, 11, 29, 2, 39, 40),
+            ),
+            Shot(
+              number: 3,
+              velocityFps: 3200.5,
+              timestamp: DateTime(2026, 11, 29, 2, 40),
+              bc: 0.213,
+              pocketProBcType: 1,
+            ),
+          ],
+        );
+
+    Future<List<dynamic>> storedShots() async {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = jsonDecode(prefs.getString('chrono_sessions')!) as List;
+      return (stored.single as Map<String, dynamic>)['shots'] as List;
+    }
+
+    test('fields are written only when present', () async {
+      await SessionStorage.saveSession(ballisticSession());
+      final shots = await storedShots();
+
+      expect(shots[0], {
+        'number': 1,
+        'velocityFps': 1030,
+        'velocityFpsExact': 1029.97,
+        'timestamp': '2026-11-29T02:39:32.000',
+        'bc': 0.123981,
+        'dragModelId': 6,
+        'velocity50mFps': 1001.2,
+        'velocity100mFps': 974.6,
+      });
+      // A shot without a fit serialises exactly as before.
+      expect(shots[1], {
+        'number': 2,
+        'velocityFps': 1043,
+        'timestamp': '2026-11-29T02:39:40.000',
+      });
+      expect(shots[2], {
+        'number': 3,
+        'velocityFps': 3201,
+        'velocityFpsExact': 3200.5,
+        'timestamp': '2026-11-29T02:40:00.000',
+        'bc': 0.213,
+        'pocketProBcType': 1,
+      });
+    });
+
+    test('round-trips through storage', () async {
+      await SessionStorage.saveSession(ballisticSession());
+      final loaded = (await SessionStorage.loadAllSessions()).single;
+
+      final tb = loaded.shots[0];
+      expect(tb.bc, 0.123981);
+      expect(tb.dragModelId, 6);
+      expect(tb.dragModel, DragModel.ga);
+      expect(tb.pocketProBcType, isNull);
+      expect(tb.velocity50mFps, 1001.2);
+      expect(tb.velocity100mFps, 974.6);
+
+      final plain = loaded.shots[1];
+      expect(plain.bc, isNull);
+      expect(plain.dragModelId, isNull);
+      expect(plain.velocity50mFps, isNull);
+      expect(plain.velocity100mFps, isNull);
+
+      final pp = loaded.shots[2];
+      expect(pp.bc, 0.213);
+      expect(pp.pocketProBcType, 1);
+      expect(pp.dragModel, DragModel.g1);
+
+      // A second save writes the same bytes: the rounding is stable.
+      final prefs = await SharedPreferences.getInstance();
+      final first = prefs.getString('chrono_sessions');
+      await SessionStorage.saveSession(loaded);
+      expect(prefs.getString('chrono_sessions'), first);
+    });
+
+    test('an older build reads, re-saves and keeps the session', () async {
+      // The pre-U2 build (verbatim copy in support/legacy_models_v1.dart)
+      // ignores keys it does not know. Run this build's JSON through it,
+      // re-save with it, and load the result here: the session and every
+      // shot survive; only the ballistic fields the old build never knew
+      // are gone, and the velocities are rounded as U2 documents.
+      await SessionStorage.saveSession(ballisticSession());
+      final prefs = await SharedPreferences.getInstance();
+      final stored = jsonDecode(prefs.getString('chrono_sessions')!) as List;
+
+      final legacy = [
+        for (final j in stored)
+          LegacySession.fromJson(j as Map<String, dynamic>),
+      ];
+      expect(legacy.single.id, 'tb-session');
+      expect(legacy.single.name, 'TB');
+      expect(legacy.single.shots.map((s) => s.velocityFps), [1030, 1043, 3201]);
+
+      // What the old build's saveSession would write back.
+      await prefs.setString(
+        'chrono_sessions',
+        jsonEncode(legacy.map((s) => s.toJson()).toList()),
+      );
+
+      final reloaded = (await SessionStorage.loadAllSessions()).single;
+      expect(reloaded.id, 'tb-session');
+      expect(reloaded.shotCount, 3);
+      expect(reloaded.shots.map((s) => s.velocityFps), [1030, 1043, 3201]);
+      expect(reloaded.shots.every((s) => s.bc == null), isTrue);
+      expect(reloaded.ballisticSummary, isNull);
+    });
+
+    test('zero, missing or junk values read as null, never as zero', () {
+      final shot = Shot.fromJson({
+        'number': 1,
+        'velocityFps': 1030,
+        'timestamp': '2026-11-29T02:39:32.000',
+        'bc': 0,
+        'dragModelId': 6,
+        'velocity50mFps': 0,
+        'velocity100mFps': 'n/a',
+      });
+      expect(shot.bc, isNull);
+      // A drag model without a BC describes nothing and is dropped.
+      expect(shot.dragModelId, isNull);
+      expect(shot.velocity50mFps, isNull);
+      expect(shot.velocity100mFps, isNull);
+      expect(shot.toJson(), {
+        'number': 1,
+        'velocityFps': 1030,
+        'timestamp': '2026-11-29T02:39:32.000',
+      });
+    });
+
+    test('an implausible BC is never written, nor its drag model', () {
+      for (final bad in [0.0000004, 2.5, double.nan, double.infinity, -0.1]) {
+        final json = Shot(
+          number: 1,
+          velocityFps: 1030,
+          timestamp: DateTime(2026, 11, 29),
+          bc: bad,
+          dragModelId: 6,
+          pocketProBcType: 1,
+        ).toJson();
+        expect(json.containsKey('bc'), isFalse, reason: '$bad');
+        expect(json.containsKey('dragModelId'), isFalse, reason: '$bad');
+        expect(json.containsKey('pocketProBcType'), isFalse, reason: '$bad');
+      }
+      // ...and one read back from storage is dropped too.
+      final read = Shot.fromJson({
+        'number': 1,
+        'velocityFps': 1030,
+        'timestamp': '2026-11-29T00:00:00.000',
+        'bc': 3.1,
+        'dragModelId': 6,
+      });
+      expect(read.bc, isNull);
+      expect(read.dragModelId, isNull);
+    });
+
+    test('legacy JSON (no ballistic keys) reads as no data', () async {
+      SharedPreferences.setMockInitialValues({
+        'chrono_sessions': '[{"id":"1","createdAt":"2024-06-15T10:30:00.000",'
+            '"bulletWeightGrains":18.0,"shots":[{"number":1,"velocityFps":885,'
+            '"timestamp":"2024-06-15T10:30:01.000"}],"name":null}]',
+      });
+      final s = (await SessionStorage.loadAllSessions()).single;
+      expect(s.shots.single.bc, isNull);
+      expect(s.ballisticSummary, isNull);
+      expect(s.ballisticHint, isNull);
+    });
+
+    test('CSV export is unchanged by ballistic fields', () {
+      final csv = SessionStorage.exportToCsv(ballisticSession());
+      final lines = csv.split('\n');
+      expect(lines[8], 'Shot #,Velocity (fps),Time');
+      expect(lines[9], '1,1030,2026-11-29T02:39:32.000');
+      expect(lines[11], '3,3200.5,2026-11-29T02:40:00.000');
     });
   });
 }

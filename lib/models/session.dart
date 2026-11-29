@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'ballistic_summary.dart';
 import 'shot.dart';
 
 /// Represents a shooting session with multiple shots and statistics.
@@ -106,16 +107,37 @@ class Session {
     return (grams * ms * ms) / 2000.0;
   }
 
+  /// BC and downrange-velocity statistics for the session's detail page,
+  /// or null when no shot carries either (most chronographs send neither).
+  BallisticSummary? get ballisticSummary => BallisticSummary.of(shots);
+
+  /// The session's most common drag model and its mean BC, for
+  /// prefilling a ballistics calculator. Null when no shot has a usable
+  /// BC. See [BallisticHint.of].
+  BallisticHint? get ballisticHint => BallisticHint.of(shots);
+
   /// Create a new session with an additional shot
   /// [timestamp] defaults to now. GATT chronographs pass the moment the
   /// shot notification arrived: rapid fire queues behind SharedPreferences
   /// writes, and stamping at persist time would record the storage delay
-  /// as the shot interval.
-  Session addShot(double velocityFps, {DateTime? timestamp}) {
+  /// as the shot interval. [bc], [dragModelId] and [pocketProBcType] are
+  /// what the chronograph reported for this shot (see [Shot]); a BC that
+  /// fails [Shot.plausibleBc] is dropped together with its drag model.
+  Session addShot(
+    double velocityFps, {
+    DateTime? timestamp,
+    double? bc,
+    int? dragModelId,
+    int? pocketProBcType,
+  }) {
+    final keptBc = Shot.plausibleBc(bc);
     final newShot = Shot(
       number: shots.length + 1,
       velocityFps: velocityFps,
       timestamp: timestamp ?? DateTime.now(),
+      bc: keptBc,
+      dragModelId: keptBc == null ? null : dragModelId,
+      pocketProBcType: keptBc == null ? null : pocketProBcType,
     );
     return Session(
       id: id,

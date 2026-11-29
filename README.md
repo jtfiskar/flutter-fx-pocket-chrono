@@ -309,7 +309,7 @@ bool get isLost => DateTime.now().difference(lastSeen).inSeconds > 3;
 
 ### True Ballistic Chronograph (GATT)
 
-The FX True Ballistic Chronograph is a connected device rather than a broadcaster. The app connects, subscribes to its shot characteristic, and decodes the on-device BC fit, drag model, and the optional 0 / 50 / 100 m downrange string. Only the muzzle velocity is shown; the rest is parsed and exposed for anyone who wants to build on it.
+The FX True Ballistic Chronograph is a connected device rather than a broadcaster. The app connects, subscribes to its shot characteristic, and decodes the on-device BC fit, drag model, and the optional 0 / 50 / 100 m downrange string. The BC, drag model and 50 / 100 m velocities are stored with each shot and summarised on the session detail page (mean BC with its drag model, and mean / SD / ES at each distance). The Pocket Pro's BC and drag model are stored the same way, but are not shown until it is confirmed that the Pocket Pro's BC field is a per-shot measurement rather than the configured value.
 
 Full byte layouts, the velocity formula, and the device's text-based remote configuration channel are in [docs/TRUE_BALLISTIC_PROTOCOL.md](docs/TRUE_BALLISTIC_PROTOCOL.md).
 

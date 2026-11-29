@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../providers/app_state.dart';
+import '../models/ballistic_summary.dart';
 import '../models/session.dart';
 import '../theme/app_theme.dart';
 import '../widgets/histogram.dart';
@@ -24,8 +25,9 @@ String _formatSessionEnergy(double fps, Session session, bool useFtLbs) {
 }
 
 /// Detailed view of a saved session: header card, average velocity hero,
-/// 6-cell stats panel, histogram, trend chart, full shot table, and
-/// export/share actions.
+/// 6-cell stats panel, downrange / ballistic block (only when the
+/// chronograph sent BC or downrange data), histogram, trend chart, full
+/// shot table, and export/share actions.
 class SessionDetailPage extends StatelessWidget {
   final String sessionId;
 
@@ -50,6 +52,7 @@ class SessionDetailPage extends StatelessWidget {
     }
 
     final values = session.shots.map((s) => s.velocityFps).toList();
+    final ballistic = session.ballisticSummary;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -66,6 +69,10 @@ class SessionDetailPage extends StatelessWidget {
                   _avgVelocityHero(session, appState),
                   const SizedBox(height: 12),
                   _statsPanel(session, appState),
+                  if (ballistic != null) ...[
+                    const SizedBox(height: 12),
+                    _ballisticPanel(ballistic, session, appState),
+                  ],
                   if (session.shots.length >= 2) ...[
                     const SizedBox(height: 12),
                     _chartCard(
@@ -436,6 +443,140 @@ class SessionDetailPage extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// BC and fitted downrange velocities, same cell grid as [_statsPanel].
+  ///
+  /// The BC row shows the mean only when every counted BC shot was fitted
+  /// against the same drag model; BCs under different models are in
+  /// different units, so a mixed session says "Mixed" instead of averaging
+  /// them. Which BCs count is [BallisticSummary.isMeasuredBc] (True
+  /// Ballistic fits only, for now).
+  /// One AVG / SD / ES row per distance that has data.
+  Widget _ballisticPanel(
+    BallisticSummary summary,
+    Session session,
+    AppState appState,
+  ) {
+    final unit = appState.velocityUnitLabel;
+    final rows = <Widget>[];
+    if (summary.bcShotCount > 0) {
+      rows.add(IntrinsicHeight(
+        child: Row(
+          children: [
+            Expanded(
+              child: _cell(
+                'AVG BC',
+                summary.meanBc?.toStringAsFixed(3) ?? '—',
+                '',
+                accent: AppColors.accentSoft,
+              ),
+            ),
+            _sep(),
+            Expanded(
+              child: _cell(
+                'DRAG MODEL',
+                summary.mixedDragModels
+                    ? 'Mixed'
+                    : summary.dragModel?.label ?? '—',
+                '',
+              ),
+            ),
+          ],
+        ),
+      ));
+    }
+    summary.downrange.forEach((metres, stats) {
+      if (rows.isNotEmpty) {
+        rows.add(Container(height: 1, color: AppColors.border));
+      }
+      final hasSpread = stats.count >= 2;
+      rows.add(IntrinsicHeight(
+        child: Row(
+          children: [
+            Expanded(
+              child: _cell(
+                '$metres M AVG',
+                appState.formatAverageVelocity(stats.meanFps),
+                unit,
+              ),
+            ),
+            _sep(),
+            Expanded(
+              child: _cell(
+                '$metres M SD',
+                hasSpread
+                    ? appState.formatStandardDeviation(stats.sdFps)
+                    : '—',
+                unit,
+                accent: AppColors.good,
+              ),
+            ),
+            _sep(),
+            Expanded(
+              child: _cell(
+                '$metres M ES',
+                hasSpread ? appState.formatExtremeSpread(stats.esFps) : '—',
+                unit,
+                accent: AppColors.accentSoft,
+              ),
+            ),
+          ],
+        ),
+      ));
+    });
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+            child: Row(
+              children: [
+                const Text(
+                  'DOWNRANGE / BALLISTIC',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                    letterSpacing: 1.4,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  _ballisticMeta(summary, session),
+                  style: const TextStyle(
+                    fontFamily: AppFonts.mono,
+                    fontSize: 10,
+                    color: AppColors.textTertiary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ...rows,
+        ],
+      ),
+    );
+  }
+
+  /// "BC 12/14 shots" style coverage note: how many shots the BC row is
+  /// built from, since a chronograph sends a BC only for shots it could
+  /// fit.
+  String _ballisticMeta(BallisticSummary summary, Session session) {
+    if (summary.bcShotCount > 0) {
+      return 'BC ${summary.bcShotCount}/${session.shotCount} shots';
+    }
+    final n = summary.downrange.values.map((s) => s.count).reduce(
+          (a, b) => a > b ? a : b,
+        );
+    return '$n/${session.shotCount} shots';
   }
 
   Widget _cell(String label, String value, String unit, {Color? accent}) {
