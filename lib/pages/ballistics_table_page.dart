@@ -104,7 +104,7 @@ class _BallisticsTablePageState extends State<BallisticsTablePage> {
   bool get _hasPrefill => _bcOverride != null || _modelOverride != null;
 
   /// Whether the session prefill is what the table is solved with. A saved
-  /// constant-Cd mode (e.g. the 10 m air-pistol preset) wins over a
+  /// constant-Cd mode (e.g. the 10 m air-rifle preset) wins over a
   /// chronograph BC unless the user picks "Use session BC" for this visit.
   bool get _prefillInUse =>
       _hasPrefill && (!_settings!.useConstantCd || _preferPrefill);
@@ -518,12 +518,12 @@ class _BallisticsTablePageState extends State<BallisticsTablePage> {
                 key: ValueKey('preset-${p.name}'),
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
-                  // A preset that picks a BC replaces the prefill; a
-                  // constant-Cd preset leaves it offered ("Use session BC").
-                  final picksBc = !p.applyTo(_settings!).useConstantCd;
+                  // A preset that picks a BC replaces the prefill; the
+                  // scope presets solve with it, and a constant-Cd preset
+                  // leaves it offered ("Use session BC").
                   _preferPrefill = false;
                   _update((saved) => p.applyTo(saved),
-                      clearBc: picksBc, clearModel: picksBc);
+                      clearBc: p.setsBc, clearModel: p.setsBc);
                 },
                 child: Container(
                   padding:

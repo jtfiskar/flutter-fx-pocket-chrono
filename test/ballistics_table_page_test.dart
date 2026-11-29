@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:chrono_lite/ballistics/trajectory_solver.dart'
+    show BallisticUnits;
 import 'package:chrono_lite/models/ballistics_presets.dart';
 import 'package:chrono_lite/models/ballistics_settings.dart';
 import 'package:chrono_lite/models/drag_model.dart';
@@ -39,6 +41,26 @@ Widget _app({
         initialDragModel: initialDragModel,
         prefillShotCount: prefillShotCount,
       ),
+    );
+
+/// Constant-Cd settings with a match air pistol's geometry: Cd 0.56 on a
+/// 4.5 mm wadcutter, sight 15.2 mm, zero 10 m, 1.2 mm @ 10 m clicks, a
+/// 1 m table to 15 m. The pinned solver values in the tests below were
+/// computed for these inputs.
+BallisticsSettings _pistolCd() => BallisticsSettings.defaults().copyWith(
+      useConstantCd: true,
+      constantCd: BallisticsSettings.wadcutterCd,
+      caliberM: 0.0045,
+      sightHeightM: 0.0152,
+      zeroRangeM: 10,
+      maxRangeM: 15,
+      step: 1,
+      rangeUnit: RangeUnit.metres,
+      metricLength: MetricLength.mm,
+      holdUnit: HoldUnit.clicks,
+      clickValue: 1.2,
+      clickUnit: ClickUnit.mmAt10m,
+      ammoTempEnabled: false,
     );
 
 String? rowCell(WidgetTester tester, String column, String range) =>
@@ -147,26 +169,53 @@ void main() {
     test('presets fill inputs but never velocity or atmosphere', () {
       final d = BallisticsSettings.defaults()
           .copyWith(standardAtmosphere: false, temperatureC: -8);
-      final pistol = BallisticsPreset.airPistol10m.applyTo(d);
-      expect(pistol.useConstantCd, isTrue);
-      expect(pistol.caliberM, 0.0045);
-      expect(pistol.sightHeightM, 0.0152);
-      expect(pistol.zeroRangeM, 10);
-      expect(pistol.maxRangeM, 15);
-      expect(pistol.rangeUnit, RangeUnit.metres);
-      expect(pistol.clickRad, closeTo(1.2e-4, 1e-15));
-      expect(pistol.standardAtmosphere, isFalse);
-      expect(pistol.temperatureC, -8);
       final rifle = BallisticsPreset.airRifle10m.applyTo(d);
+      expect(rifle.useConstantCd, isTrue);
+      expect(rifle.caliberM, 0.0045);
       expect(rifle.sightHeightM, 0.027);
+      expect(rifle.zeroRangeM, 10);
+      expect(rifle.maxRangeM, 15);
+      expect(rifle.rangeUnit, RangeUnit.metres);
       expect(rifle.clickRad, closeTo(2e-5, 1e-15));
-      final biathlon = BallisticsPreset.biathlon50m.applyTo(pistol);
-      expect(biathlon.useConstantCd, isFalse);
-      expect(biathlon.dragModel, DragModel.ra4);
-      expect(biathlon.bc, 0.112);
-      expect(biathlon.zeroRangeM, 50);
-      expect(biathlon.ammoTempEnabled, isTrue);
-      expect(BallisticsPreset.values.first, BallisticsPreset.airPistol10m);
+      expect(rifle.standardAtmosphere, isFalse);
+      expect(rifle.temperatureC, -8);
+      final rimfire = BallisticsPreset.rimfire50m.applyTo(rifle);
+      expect(rimfire.useConstantCd, isFalse);
+      expect(rimfire.dragModel, DragModel.ra4);
+      expect(rimfire.bc, 0.112);
+      expect(rimfire.zeroRangeM, 50);
+      expect(rimfire.ammoTempEnabled, isTrue);
+
+      // Scope presets keep the BC and drag model, and leave Cd mode.
+      final scope = BallisticsPreset.scope100yd.applyTo(rimfire);
+      expect(scope.useConstantCd, isFalse);
+      expect(scope.bc, 0.112);
+      expect(scope.dragModel, DragModel.ra4);
+      expect(scope.sightHeightM, closeTo(0.0381, 1e-12));
+      expect(scope.zeroRangeM, closeTo(91.44, 1e-9));
+      expect(scope.maxRangeM, closeTo(457.2, 1e-9));
+      expect(scope.step, 5);
+      expect(scope.rangeUnit, RangeUnit.yards);
+      expect(scope.holdUnit, HoldUnit.moa);
+      expect(scope.clickRad, closeTo(0.25 * BallisticUnits.radiansPerMoa, 1e-15));
+      expect(scope.ammoTempEnabled, isFalse);
+      expect(scope.standardAtmosphere, isFalse);
+      expect(scope.temperatureC, -8);
+      final scope50 = BallisticsPreset.scope50yd.applyTo(rifle);
+      expect(scope50.useConstantCd, isFalse);
+      expect(scope50.zeroRangeM, closeTo(45.72, 1e-9));
+      expect(scope50.maxRangeM, closeTo(91.44, 1e-9));
+      expect(scope50.step, 1);
+
+      // Chip order: generic scopes, then .22 LR, then 10 m air rifle.
+      expect(BallisticsPreset.values, [
+        BallisticsPreset.scope50yd,
+        BallisticsPreset.scope100yd,
+        BallisticsPreset.rimfire50m,
+        BallisticsPreset.airRifle10m,
+      ]);
+      expect(BallisticsPreset.values.where((p) => p.setsBc),
+          [BallisticsPreset.rimfire50m]);
     });
 
     test('malformed fields fall back to defaults', () {
@@ -510,20 +559,45 @@ void main() {
       return rowCell(tester, column, range);
     }
 
-    testWidgets('10 m air pistol preset: Cd, mm, clicks, 1 m to 15 m',
+    testWidgets('10 m air rifle preset: Cd, mm, clicks, 1 m to 15 m',
         (tester) async {
       phoneSize(tester);
       await tester.pumpWidget(
-          _app(useFps: false, mvFps: 150 / 0.3048, weightGr: 0.5 * _grPerG));
+          _app(useFps: false, mvFps: 175 / 0.3048, weightGr: 0.53 * _grPerG));
       await tester.pumpAndSettle();
-      await tapPreset(tester, 'airPistol10m');
+      await tapPreset(tester, 'airRifle10m');
       expect(cellValue(tester, 'DRAG MODEL'), 'Cd');
       expect(cellValue(tester, 'CD'), '0.560');
-      expect(cellValue(tester, 'SIGHT HT'), '15.2');
+      expect(cellValue(tester, 'SIGHT HT'), '27.0');
       expect(cellValue(tester, 'CALIBER'), '4.50');
-      expect(cellValue(tester, 'CLICK'), '1.2');
+      expect(cellValue(tester, 'CLICK'), '0.2');
       expect(find.text('CLK ↑'), findsOneWidget);
       expect(find.text('mm'), findsWidgets);
+      await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('range-15')), 100,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.byKey(const ValueKey('range-15')), findsOneWidget);
+      expect(rowCell(tester, 'path', '10'), '0.0');
+
+      final saved = await BallisticsSettingsStore.load();
+      expect(saved.useConstantCd, isTrue);
+      expect(saved.metricLength, MetricLength.mm);
+      expect(saved.holdUnit, HoldUnit.clicks);
+      expect(saved.clickUnit, ClickUnit.mmAt10m);
+      expect(saved.zeroRangeM, 10);
+      expect(saved.step, 1);
+    });
+
+    testWidgets('constant-Cd solve at 10 m, pinned (0.5 g, 150 m/s)',
+        (tester) async {
+      phoneSize(tester);
+      await BallisticsSettingsStore.save(_pistolCd());
+      await tester.pumpWidget(
+          _app(useFps: false, mvFps: 150 / 0.3048, weightGr: 0.5 * _grPerG));
+      await tester.pumpAndSettle();
+      expect(cellValue(tester, 'DRAG MODEL'), 'Cd');
+      expect(cellValue(tester, 'SIGHT HT'), '15.2');
+      expect(cellValue(tester, 'CLICK'), '1.2');
       // Wind and velocity readout at the 10 m zero, pinned to the solver
       // (0.5 g, 150 m/s, Cd 0.56, 1.2 mm clicks).
       expect(
@@ -570,17 +644,50 @@ void main() {
           findsOneWidget);
       expect(find.byKey(const ValueKey('use-session-bc')), findsOneWidget);
       // A preset with its own BC replaces the prefill outright.
-      await tapPreset(tester, 'biathlon50m');
+      await tapPreset(tester, 'rimfire50m');
       expect(find.textContaining('From the chronograph'), findsNothing);
       expect(cellValue(tester, 'DRAG MODEL'), 'RA4');
       expect(cellValue(tester, 'BC'), '0.112');
     });
 
+    testWidgets('scope presets keep the chronograph BC', (tester) async {
+      phoneSize(tester);
+      await tester.pumpWidget(_app(
+          initialBc: 0.127,
+          initialDragModel: DragModel.ga,
+          prefillShotCount: 12));
+      await tester.pumpAndSettle();
+      await tapPreset(tester, 'scope100yd');
+      expect(cellValue(tester, 'DRAG MODEL'), 'GA');
+      expect(cellValue(tester, 'BC'), '0.127');
+      expect(cellValue(tester, 'SIGHT HT'), '1.50');
+      expect(cellValue(tester, 'ZERO'), '100');
+      expect(cellValue(tester, 'MAX RANGE'), '500');
+      expect(find.textContaining('BC 0.127 GA from 12 shots. Used'),
+          findsOneWidget);
+      // The prefill is still session-only; the geometry is saved.
+      var saved = await BallisticsSettingsStore.load();
+      expect(saved.dragModel, DragModel.g1);
+      expect(saved.bc, 0.030);
+      expect(saved.zeroRangeM, closeTo(91.44, 1e-9));
+      expect(saved.step, 5);
+
+      // From a constant-Cd preset, a scope preset goes back to the BC.
+      await tapPreset(tester, 'airRifle10m');
+      expect(cellValue(tester, 'DRAG MODEL'), 'Cd');
+      await tapPreset(tester, 'scope50yd');
+      expect(cellValue(tester, 'DRAG MODEL'), 'GA');
+      expect(cellValue(tester, 'BC'), '0.127');
+      expect(cellValue(tester, 'ZERO'), '50');
+      saved = await BallisticsSettingsStore.load();
+      expect(saved.useConstantCd, isFalse);
+      expect(saved.step, 1);
+    });
+
     testWidgets('a saved Cd mode survives a GA prefill; USE SESSION BC',
         (tester) async {
       phoneSize(tester);
-      await BallisticsSettingsStore.save(
-          BallisticsPreset.airPistol10m.applyTo(BallisticsSettings.defaults()));
+      await BallisticsSettingsStore.save(_pistolCd());
       await tester.pumpWidget(_app(
           useFps: false,
           mvFps: 150 / 0.3048,
@@ -619,12 +726,12 @@ void main() {
       expect(saved.dragModel, DragModel.g1);
     });
 
-    testWidgets('biathlon preset: RA4 0.112, ammo temperature note',
+    testWidgets('.22 LR 50 m preset: RA4 0.112, ammo temperature note',
         (tester) async {
       phoneSize(tester);
       await tester.pumpWidget(_app(useFps: false, mvFps: 327 / 0.3048));
       await tester.pumpAndSettle();
-      await tapPreset(tester, 'biathlon50m');
+      await tapPreset(tester, 'rimfire50m');
       expect(cellValue(tester, 'DRAG MODEL'), 'RA4');
       expect(cellValue(tester, 'BC'), '0.112');
       expect(cellValue(tester, 'SIGHT HT'), '40.0');
@@ -636,7 +743,7 @@ void main() {
       expect(find.byKey(const ValueKey('range-50')), findsOneWidget);
     });
 
-    testWidgets('biathlon at -10 °C: cold ammo and cold air, pinned rows',
+    testWidgets('.22 LR at -10 °C: cold ammo and cold air, pinned rows',
         (tester) async {
       phoneSize(tester);
       await BallisticsSettingsStore.save(
@@ -650,7 +757,7 @@ void main() {
       await tester.pumpWidget(_app(
           useFps: false, mvFps: 327 / 0.3048, weightGr: 2.59 * _grPerG));
       await tester.pumpAndSettle();
-      await tapPreset(tester, 'biathlon50m');
+      await tapPreset(tester, 'rimfire50m');
       // The preset keeps the temperatures last entered.
       expect(
           noteText(tester, 'ammo-note'),
@@ -730,10 +837,10 @@ void main() {
 
     testWidgets('in Cd mode the weight changes the table', (tester) async {
       phoneSize(tester);
+      await BallisticsSettingsStore.save(_pistolCd());
       await tester.pumpWidget(
           _app(useFps: false, mvFps: 150 / 0.3048, weightGr: 0.5 * _grPerG));
       await tester.pumpAndSettle();
-      await tapPreset(tester, 'airPistol10m');
       expect(await rowCellAt(tester, 'path', '15'), '-12.0');
       expect(rowCell(tester, 'vel', '15'), '127');
       // Back to the top: the inputs sit above the pinned table header.
