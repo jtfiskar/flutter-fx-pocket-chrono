@@ -5,9 +5,9 @@
 /// True Ballistic is a connected GATT device that pushes one notification per
 /// shot on [TrueBallisticUuids.notify].
 ///
-/// Chrono Lite's shot pipeline wants **muzzle velocity only**, but the parser
-/// decodes everything the firmware puts on the wire so this file doubles as a
-/// worked example of the protocol:
+/// The parser decodes everything the firmware puts on the wire, so this file
+/// doubles as a worked example of the protocol. Chrono Lite stores the muzzle
+/// velocity, the BC fit and the downrange velocities with each shot:
 ///
 ///   - 0x0B "ballistic" packets carry the on-device BC fit and the drag model
 ///     it was fitted against ([TrueBallisticShot.bc], [TrueBallisticShot.dragModel]).
@@ -16,7 +16,8 @@
 ///     parsed past and discarded.
 ///   - The optional "3rd party interface" characteristic
 ///     ([TrueBallisticUuids.thirdParty]) pushes an ASCII string with the
-///     fitted velocity at 0 / 50 / 100 m ([TrueBallisticDownrange]).
+///     fitted velocity at 0 / 50 / 100 m ([TrueBallisticDownrange]). The
+///     50 / 100 m values are attached to the shot that preceded them.
 ///
 /// Mirrors the reference client in
 /// `~/flutter/BallisticSolver/lib/services/true_ballistic_parser.dart` and
@@ -34,6 +35,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+
+import '../models/drag_model.dart';
 
 /// GATT identifiers for the True Ballistic chronograph.
 class TrueBallisticUuids {
@@ -59,11 +62,16 @@ class TrueBallisticUuids {
 
   /// "3rd party interface" (read + notify, added in later firmware).
   ///
-  /// One ASCII string per shot, `"%05u-%05u-%05u"`, holding the fitted
+  /// One ASCII string per shot, `%05u-%05u-%05u`, holding the fitted
   /// velocity at 0 m, 50 m and 100 m in tenths of fps. The 50/100 m fields
   /// are `00000` whenever the BC fit failed (the same shots that arrive as
-  /// 0x0C on [notify]). Initial value before the first shot is `"Boot"`.
+  /// 0x0C on [notify]). Initial value before the first shot is `Boot`.
   /// Older firmware does not expose this characteristic at all.
+  ///
+  /// On a real unit both a READ and notifications (observed on device
+  /// replays, not yet on a live shot with a BC fit) carry the string
+  /// wrapped in literal double quotes, `"10297-00000-00000"` (19 bytes);
+  /// [TrueBallisticParser.parseThirdParty] accepts both forms.
   static const String thirdParty = '0000162b-88ec-688c-644b-3fa706c0bb76';
 }
 
@@ -98,6 +106,12 @@ enum TrueBallisticDragModel {
     }
     return null;
   }
+}
+
+/// The app-wide [DragModel] for a True Ballistic drag model: the legacy
+/// G1/G7 tables count as G1/G7, and Basic (no model) has none.
+extension TrueBallisticDragModelCanonical on TrueBallisticDragModel {
+  DragModel? get canonical => DragModel.fromTrueBallisticId(id);
 }
 
 /// One shot as reported by the chronograph.
@@ -287,27 +301,55 @@ class TrueBallisticParser {
     );
   }
 
-  /// Parses a "3rd party interface" notification ([TrueBallisticUuids.thirdParty]).
+  /// Parses a "3rd party interface" value ([TrueBallisticUuids.thirdParty]).
   ///
-  /// The payload is ASCII `"%05u-%05u-%05u"`: velocity at 0 / 50 / 100 m in
+  /// The payload is ASCII `%05u-%05u-%05u`: velocity at 0 / 50 / 100 m in
   /// tenths of fps, e.g. `20434-20441-20623` = 2043.4 / 2044.1 / 2062.3 fps.
+  /// The same string wrapped in one pair of double quotes,
+  /// `"10297-00000-00000"`, is accepted too: that is what a real unit sent,
+  /// both on READ and in notifications (observed on device replays; not
+  /// yet on a live shot with a BC fit). The unquoted form documented
+  /// upstream is still accepted.
+  ///
+  /// Trailing NUL bytes (a C string's terminator) and surrounding
+  /// whitespace are ignored. Each field must be exactly five ASCII digits:
+  /// no sign, no inner spaces.
+  ///
   /// Returns null for the boot placeholder, a malformed string, or a zero
   /// muzzle field. Zero downrange fields decode as null (BC fit failed).
   static TrueBallisticDownrange? parseThirdParty(List<int> bytes) {
-    // Any byte outside printable ASCII is not this string.
-    if (bytes.any((b) => b < 0x20 || b > 0x7E)) return null;
-    final text = String.fromCharCodes(bytes).trim();
+    // Trim trailing NULs and whitespace (in any mix, e.g. "...\r\n\0")
+    // and leading whitespace, before the printable-ASCII check below
+    // would reject CR / LF / NUL.
+    bool isSpace(int b) => b == 0x20 || (b >= 0x09 && b <= 0x0D);
+    var start = 0;
+    var end = bytes.length;
+    while (end > 0 && (bytes[end - 1] == 0 || isSpace(bytes[end - 1]))) {
+      end--;
+    }
+    while (start < end && isSpace(bytes[start])) {
+      start++;
+    }
+    final payload = bytes.sublist(start, end);
+    // Any other byte outside printable ASCII is not this string.
+    if (payload.any((b) => b < 0x20 || b > 0x7E)) return null;
+    var text = String.fromCharCodes(payload);
+    // Strip one surrounding pair of quotes. A lone quote on one side is
+    // left in place and fails the five-digit check below.
+    if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+      text = text.substring(1, text.length - 1);
+    }
     final parts = text.split('-');
     if (parts.length != 3) return null;
 
     final values = <int>[];
     for (final part in parts) {
       // Exactly five digits — the format is zero-padded and a uint16 never
-      // exceeds 65535, so anything else is not a firmware frame.
-      if (part.length != 5) return null;
-      final v = int.tryParse(part);
-      if (v == null || v < 0) return null;
-      values.add(v);
+      // exceeds 65535, so anything else is not a firmware frame. Checked
+      // by pattern because int.tryParse also accepts a sign and
+      // surrounding whitespace ("+1234", " 1234").
+      if (!_fiveDigits.hasMatch(part)) return null;
+      values.add(int.parse(part));
     }
 
     final muzzleFps = values[0] / 10.0;
@@ -318,6 +360,8 @@ class TrueBallisticParser {
       fps100m: values[2] == 0 ? null : values[2] / 10.0,
     );
   }
+
+  static final RegExp _fiveDigits = RegExp(r'^[0-9]{5}$');
 
   /// True when [name] looks like a True Ballistic chronograph.
   static bool matchesName(String? name) =>
@@ -347,10 +391,10 @@ class TrueBallisticClient {
   Stream<TrueBallisticShot> get shotStream => _shotController.stream;
 
   /// Fitted 0 / 50 / 100 m velocities, one event per shot, from the
-  /// "3rd party interface" characteristic. Chrono Lite does not consume
-  /// this — it is wired up as a reference for clients that want downrange
-  /// data without re-fitting the 0x0C polynomial. Silent on firmware that
-  /// predates the characteristic (see [hasThirdPartyInterface]).
+  /// "3rd party interface" characteristic. Chrono Lite attaches the 50 and
+  /// 100 m values to the shot just recorded (`AppState.processGattDownrange`).
+  /// Silent on firmware that predates the characteristic (see
+  /// [hasThirdPartyInterface]).
   Stream<TrueBallisticDownrange> get downrangeStream =>
       _downrangeController.stream;
 
@@ -529,8 +573,7 @@ class TrueBallisticClient {
     // Unknown packet types and idle (0 Hz) frames parse to null — the
     // device emits both, and neither is a shot.
     if (shot != null) {
-      // Logged so anyone running from source can see the full decode
-      // (BC, drag model) even though the UI shows only velocity.
+      // Logged so anyone running from source can see the full decode.
       debugPrint('TrueBallisticClient: $shot');
       _shotController.add(shot);
     }

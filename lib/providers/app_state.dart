@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/broadcast_data.dart';
@@ -147,7 +148,7 @@ class AppState extends ChangeNotifier {
   Shot? get lastShot => _currentSession?.lastShot;
 
   /// Last velocity in FPS (0 if no shots)
-  int get lastVelocityFps => lastShot?.velocityFps ?? 0;
+  double get lastVelocityFps => lastShot?.velocityFps ?? 0;
 
   /// Number of shots in current session
   int get shotCount => _currentSession?.shotCount ?? 0;
@@ -161,10 +162,10 @@ class AppState extends ChangeNotifier {
 
   double get averageFps => _currentSession?.averageFps ?? 0;
   double get averageMs => _currentSession?.averageMs ?? 0;
-  int get extremeSpreadFps => _currentSession?.extremeSpreadFps ?? 0;
+  double get extremeSpreadFps => _currentSession?.extremeSpreadFps ?? 0;
   double get standardDeviationFps => _currentSession?.standardDeviationFps ?? 0;
-  int get minFps => _currentSession?.minFps ?? 0;
-  int get maxFps => _currentSession?.maxFps ?? 0;
+  double get minFps => _currentSession?.minFps ?? 0;
+  double get maxFps => _currentSession?.maxFps ?? 0;
 
   // ============================================================
   // Getters - Preferences
@@ -272,7 +273,7 @@ class AppState extends ChangeNotifier {
   /// Called internally when a new shot is detected from device broadcasts.
   /// [previousCounter] is the counter value before this shot, used for revert on failure.
   /// Returns true if shot was successfully recorded and persisted.
-  Future<bool> _recordShot(int velocityFps, int previousCounter) async {
+  Future<bool> _recordShot(double velocityFps, int previousCounter) async {
     // Prevent concurrent recording (could happen with rapid broadcasts)
     if (_isRecordingShot) {
       debugPrint('Warning: Shot recording already in progress, skipping');
@@ -318,7 +319,7 @@ class AppState extends ChangeNotifier {
   ///
   /// Unlike _recordShot which is called from BLE broadcasts,
   /// this method doesn't track shot counters.
-  Future<bool> recordShot(int velocityFps) async {
+  Future<bool> recordShot(double velocityFps) async {
     return _recordShot(velocityFps, -1);
   }
 
@@ -424,7 +425,7 @@ class AppState extends ChangeNotifier {
         _lastShotCounter = newCounter;
 
         // Record shot async - will revert counter on failure
-        _recordShot(broadcastData.velocityFps, previousCounter).catchError((error) {
+        _recordShot(broadcastData.velocityFps.toDouble(), previousCounter).catchError((error) {
           debugPrint('Error recording shot: $error');
           // Revert counter so next broadcast can retry
           _lastShotCounter = previousCounter;
@@ -572,15 +573,32 @@ class AppState extends ChangeNotifier {
   /// Each notify is exactly one shot (firmware emits per-shot), so
   /// unlike [processBroadcast] there's no shot-counter discipline —
   /// we just record the velocity directly.
+  ///
+  /// [bc] is stored with the shot when the packet carried one: the True
+  /// Ballistic passes its fit with [dragModelId], the Pocket Pro its BC
+  /// with [pocketProBcType]. A BC that fails [Shot.plausibleBc] (not
+  /// finite, not positive, above 2.0, or zero at storage precision) is
+  /// dropped together with its drag model.
   void processGattVelocity({
     required String remoteId,
     required String name,
-    required int fps,
+    required double fps,
     ChronographDeviceType deviceType = ChronographDeviceType.pocketPro,
     int? batteryPercent,
     String? firmwareVersion,
+    double? bc,
+    int? dragModelId,
+    int? pocketProBcType,
   }) {
     if (fps <= 0) return;
+    final keptBc = Shot.plausibleBc(bc);
+    final fit = keptBc == null
+        ? null
+        : (
+            bc: keptBc,
+            dragModelId: dragModelId,
+            pocketProBcType: pocketProBcType,
+          );
 
     final isDeviceChange = _lastDeviceId != null && _lastDeviceId != remoteId;
 
@@ -613,10 +631,98 @@ class AppState extends ChangeNotifier {
     // than when the storage write got its turn.
     final arrivalSession = _currentSession;
     final arrivalTime = DateTime.now();
-    _gattShotChain = _gattShotChain
-        .then((_) => _persistGattShot(fps, arrivalSession, arrivalTime));
+    _gattShotChain = _gattShotChain.then(
+        (_) => _persistGattShot(fps, arrivalSession, arrivalTime, fit));
 
     notifyListeners();
+  }
+
+  /// How long after a GATT shot its downrange string may arrive and still
+  /// be attached to it. The True Ballistic sends the string right after
+  /// the shot packet (upstream's protocol notes; observed on device
+  /// replays, not yet on a live shot with a BC fit); anything later
+  /// belongs to no shot we can name.
+  static const downrangeAttachWindow = Duration(seconds: 2);
+
+  /// Attach fitted downrange velocities from the True Ballistic's "3rd
+  /// party interface" characteristic to the shot just recorded.
+  ///
+  /// The string carries no shot id, so it is matched on time and speed:
+  /// the current session's last shot must have arrived within
+  /// [downrangeAttachWindow] before it, have no downrange values yet, and
+  /// have a muzzle velocity within max(2 fps, 0.5 %) of [muzzleFps] (the
+  /// string's 0 m field, the fit's muzzle velocity; it differed from the
+  /// Doppler peak by 0.2 to 0.3 fps over 4 readings on a real unit).
+  /// Anything else is dropped
+  /// rather than attached to the wrong shot. A string with neither
+  /// downrange value, as sent after a failed fit or a replay from the
+  /// device menu, stores nothing.
+  ///
+  /// This relies on the order `…1624` then `…162B`: documented upstream,
+  /// and seen as the delivery order on 3 of 3 device replays, but not yet
+  /// on a live shot with a BC fit (and delivery order is not proof of the
+  /// firmware's timing). If a string ever arrived before its
+  /// own shot packet, it would be checked against the previous shot; the
+  /// velocity match is what keeps it from attaching there unless the two
+  /// shots are within that tolerance of each other.
+  void processGattDownrange({
+    required double muzzleFps,
+    double? velocity50mFps,
+    double? velocity100mFps,
+  }) {
+    if (velocity50mFps == null && velocity100mFps == null) return;
+    final arrivalTime = DateTime.now();
+    // Queued on the same chain as shot persistence, so it runs after any
+    // shot whose packet arrived before this string.
+    _gattShotChain = _gattShotChain.then((_) => _attachDownrange(
+          muzzleFps,
+          velocity50mFps,
+          velocity100mFps,
+          arrivalTime,
+        ));
+  }
+
+  Future<void> _attachDownrange(
+    double muzzleFps,
+    double? velocity50mFps,
+    double? velocity100mFps,
+    DateTime arrivalTime,
+  ) async {
+    try {
+      final session = _currentSession;
+      final last = session?.lastShot;
+      if (session == null || last == null) return;
+      final age = arrivalTime.difference(last.timestamp);
+      if (age.isNegative || age > downrangeAttachWindow) return;
+      if (last.velocity50mFps != null || last.velocity100mFps != null) {
+        return;
+      }
+      // 0.5 % or 2 fps, whichever is larger: the fit and the Doppler peak
+      // agreed to 0.2-0.3 fps over 4 readings on a real unit. Kept tight
+      // because the string has no shot id and the order is observed only
+      // on device replays, not yet on a live shot with a BC fit.
+      final tolerance = max(2.0, last.velocityFps * 0.005);
+      if ((last.velocityFps - muzzleFps).abs() > tolerance) return;
+
+      final updated = session.copyWith(shots: [
+        ...session.shots.sublist(0, session.shots.length - 1),
+        last.withDownrange(
+          velocity50mFps: velocity50mFps,
+          velocity100mFps: velocity100mFps,
+        ),
+      ]);
+      _currentSession = updated;
+      if (!await SessionStorage.saveSession(updated)) {
+        debugPrint('Warning: Failed to persist downrange velocities');
+        if (identical(_currentSession, updated)) _currentSession = session;
+        notifyListeners();
+        return;
+      }
+      await _loadSavedSessions();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Error attaching downrange velocities: $e');
+    }
   }
 
   /// Persist one GATT chronograph shot. Called serially via
@@ -628,17 +734,23 @@ class AppState extends ChangeNotifier {
   /// shot is appended to the session it arrived under (already flushed
   /// to storage by [startNewSession]) instead of the new one.
   Future<void> _persistGattShot(
-    int velocityFps,
+    double velocityFps,
     Session? arrivalSession,
     DateTime arrivalTime,
+    _GattFit? fit,
   ) async {
     try {
       if (arrivalSession != null && _currentSession?.id != arrivalSession.id) {
         // Re-load the stored copy — an earlier queued shot may already
         // have appended to it, and this captured snapshot predates that.
         final stored = await SessionStorage.getSession(arrivalSession.id);
-        final target = (stored ?? arrivalSession)
-            .addShot(velocityFps, timestamp: arrivalTime);
+        final target = (stored ?? arrivalSession).addShot(
+          velocityFps,
+          timestamp: arrivalTime,
+          bc: fit?.bc,
+          dragModelId: fit?.dragModelId,
+          pocketProBcType: fit?.pocketProBcType,
+        );
         if (await SessionStorage.saveSession(target)) {
           await _loadSavedSessions();
           notifyListeners();
@@ -652,8 +764,13 @@ class AppState extends ChangeNotifier {
         await startNewSession();
       }
       final previousSession = _currentSession;
-      _currentSession =
-          _currentSession!.addShot(velocityFps, timestamp: arrivalTime);
+      _currentSession = _currentSession!.addShot(
+        velocityFps,
+        timestamp: arrivalTime,
+        bc: fit?.bc,
+        dragModelId: fit?.dragModelId,
+        pocketProBcType: fit?.pocketProBcType,
+      );
       final saved = await SessionStorage.saveSession(_currentSession!);
       if (!saved) {
         debugPrint('Warning: Failed to persist GATT chronograph shot');
@@ -745,9 +862,10 @@ class AppState extends ChangeNotifier {
   // ============================================================
 
   /// Format velocity for display based on current unit preference.
-  String formatVelocity(int fps) {
+  /// Whole units in both fps and m/s, as before velocities became doubles.
+  String formatVelocity(double fps) {
     if (_useFps) {
-      return fps.toString();
+      return fps.toStringAsFixed(0);
     } else {
       return (fps * 0.3048).toStringAsFixed(0);
     }
@@ -763,9 +881,9 @@ class AppState extends ChangeNotifier {
   }
 
   /// Format extreme spread for display.
-  String formatExtremeSpread(int esFps) {
+  String formatExtremeSpread(double esFps) {
     if (_useFps) {
-      return esFps.toString();
+      return esFps.toStringAsFixed(0);
     } else {
       return (esFps * 0.3048).toStringAsFixed(0);
     }
@@ -781,7 +899,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// Format energy for display based on current unit preference.
-  String formatEnergy(int fps) {
+  String formatEnergy(double fps) {
     if (_useFtLbs) {
       final ftLbs = (_bulletWeightGrains * fps * fps) / 450240.0;
       return ftLbs.toStringAsFixed(1);
@@ -799,3 +917,7 @@ class AppState extends ChangeNotifier {
   /// Get energy unit label.
   String get energyUnitLabel => _useFtLbs ? 'ft-lbs' : 'J';
 }
+
+/// A GATT shot's BC fit, carried from [AppState.processGattVelocity] to
+/// the persistence chain.
+typedef _GattFit = ({double bc, int? dragModelId, int? pocketProBcType});
