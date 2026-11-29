@@ -1,0 +1,551 @@
+{
+ "description": "Trajectory validation vectors for lib/ballistics/trajectory_solver.dart in a language-neutral form, so a port (e.g. Rust) can be checked against identical cases. test/trajectory_vectors_test.dart runs every case. Drag tables: drag_tables.json.",
+ "conventions": {
+  "input": "SI, converted exactly from the source's units (1 yd = 0.9144 m, 1 in = 0.0254 m, 1 ft = 0.3048 m, 1 mph = 0.44704 m/s, 1 inHg = 33.8638866667 hPa, 1 gr = 64.79891 mg). 'original' quotes the source's own inputs.",
+  "drag": "Either {model, bc (lb/in^2), bcReference} or {constantCd, caliberM}. bcReference ICAO: BC used as is (ICAO sea level, 1.2250 kg/m^3). ArmyStandardMetro: multiply BC by 0.0751265 / (ICAO density in lb/ft^3, 0.0764742) before solving.",
+  "atmosphere": "pressureIs 'station': pressureHpa is absolute pressure at the gun. 'seaLevel': reduce to station with p * (1 - 2.25577e-5 * altitudeM)^5.25588. Density: dry part (p - e)/(287.05 T) plus vapour e/(461.495 T), e = RH * 610.94 * exp(17.625 t / (t + 243.04)) Pa. Speed of sound sqrt(1.4 * 287.05 * T). g = 9.80665 m/s^2.",
+  "crosswind": "Full value, from the left: positive drift is to the right.",
+  "rows": "Expected values in the source's units, named by suffix: range_yd/range_m, path_in/path_mm (height relative to the line of sight, + = above), windage_in/windage_mm, velocity_fps/velocity_ms, energy_ftlbf/energy_j, time_s. A missing field is not checked. 'tolerance' applies to every row; a row's own 'tol' overrides it.",
+  "launchAngleMoa": "Bore elevation above the line of sight at the zero, true MOA."
+ },
+ "cases": [
+  {
+   "id": "jbm_g1_berger_130gr_icao",
+   "source": "JBM jbmtraj-5.1 output (23-May-18) posted in https://forum.nosler.com/threads/heavy-versus-lighter-to-1000.37807/ post #1",
+   "original": "BC 0.562 G1, 130.0 gr, MV 3000.0 ft/s at 10 ft (JBM's 0-yd row shows 3005.9 ft/s, used here), sight height 1.50 in, zero 100 yd, 10 mph at 90 deg, 59 F, 29.92 inHg, 0 % RH, 0 ft. JBM printed elevation 3.343 MOA.",
+   "drag": {
+    "model": "G1",
+    "bc": 0.562,
+    "bcReference": "ICAO"
+   },
+   "input": {
+    "muzzleVelocityMs": 916.1983200000001,
+    "bulletWeightGrains": 130,
+    "sightHeightM": 0.038099999999999995,
+    "zeroRangeM": 91.44,
+    "crosswindMs": 4.4704,
+    "atmosphere": {
+     "temperatureC": 15.0,
+     "pressureHpa": 1013.25,
+     "relativeHumidity": 0.0,
+     "pressureIs": "station",
+     "altitudeM": 0
+    }
+   },
+   "expect": {
+    "launchAngleMoa": {
+     "value": 3.343,
+     "tol": 0.002
+    },
+    "tolerance": {
+     "path_in": 0.15,
+     "windage_in": 0.15,
+     "velocity_fps": 0.3,
+     "energy_ftlbf": 0.3,
+     "time_s": 0.0015
+    },
+    "rows": [
+     {"range_yd": 100, "path_in": -0.0, "windage_in": 0.5, "velocity_fps": 2833.1, "energy_ftlbf": 2316.5, "time_s": 0.103},
+     {"range_yd": 200, "path_in": -2.8, "windage_in": 2.2, "velocity_fps": 2667.0, "energy_ftlbf": 2052.8, "time_s": 0.212},
+     {"range_yd": 300, "path_in": -10.6, "windage_in": 5.0, "velocity_fps": 2506.9, "energy_ftlbf": 1813.7, "time_s": 0.328},
+     {"range_yd": 400, "path_in": -23.8, "windage_in": 9.2, "velocity_fps": 2352.4, "energy_ftlbf": 1597.1, "time_s": 0.452},
+     {"range_yd": 500, "path_in": -43.4, "windage_in": 14.8, "velocity_fps": 2203.3, "energy_ftlbf": 1401.1, "time_s": 0.583},
+     {"range_yd": 600, "path_in": -70.1, "windage_in": 22.1, "velocity_fps": 2059.6, "energy_ftlbf": 1224.3, "time_s": 0.724},
+     {"range_yd": 700, "path_in": -105.0, "windage_in": 31.0, "velocity_fps": 1921.6, "energy_ftlbf": 1065.7, "time_s": 0.875},
+     {"range_yd": 800, "path_in": -149.4, "windage_in": 41.9, "velocity_fps": 1789.5, "energy_ftlbf": 924.3, "time_s": 1.037},
+     {"range_yd": 900, "path_in": -204.7, "windage_in": 55.0, "velocity_fps": 1664.2, "energy_ftlbf": 799.3, "time_s": 1.211},
+     {"range_yd": 1000, "path_in": -272.5, "windage_in": 70.3, "velocity_fps": 1546.2, "energy_ftlbf": 690.0, "time_s": 1.398}
+    ]
+   }
+  },
+  {
+   "id": "jbm_g7_140gr_humid_409ft",
+   "source": "JBM output in 'Help with drop chart', https://www.longrangehunting.com/threads/help-with-drop-chart.308504/ (read via https://web.archive.org/web/2024id_/ of that URL)",
+   "original": "BC 0.307 G7, 140 gr, MV 3170 ft/s (chronograph distance 0), sight height 2.05 in, zero 100 yd, 10 mph at 90 deg, 71 F, 29.92 inHg sea-level-corrected, 40 % RH, altitude 409 ft. JBM printed density 0.07335 lb/ft3, elevation 3.669 MOA.",
+   "drag": {
+    "model": "G7",
+    "bc": 0.307,
+    "bcReference": "ICAO"
+   },
+   "input": {
+    "muzzleVelocityMs": 966.216,
+    "bulletWeightGrains": 140,
+    "sightHeightM": 0.05206999999999999,
+    "zeroRangeM": 91.44,
+    "crosswindMs": 4.4704,
+    "atmosphere": {
+     "temperatureC": 21.666666666666668,
+     "pressureHpa": 1013.207489067664,
+     "relativeHumidity": 0.4,
+     "pressureIs": "seaLevel",
+     "altitudeM": 124.6632
+    }
+   },
+   "expect": {
+    "launchAngleMoa": {
+     "value": 3.669,
+     "tol": 0.005
+    },
+    "tolerance": {
+     "path_in": 0.15,
+     "windage_in": 0.15,
+     "velocity_fps": 0.3,
+     "energy_ftlbf": 0.3,
+     "time_s": 0.0015
+    },
+    "rows": [
+     {"range_yd": 500, "path_in": -34.5, "windage_in": 11.8, "velocity_fps": 2431.8, "energy_ftlbf": 1838.0, "time_s": 0.54},
+     {"range_yd": 800, "path_in": -120.8, "windage_in": 33.0, "velocity_fps": 2039.9, "energy_ftlbf": 1293.4, "time_s": 0.944}
+    ]
+   }
+  },
+  {
+   "id": "jbm_g7_nosler_175gr_army_standard_metro_bc",
+   "source": "JBM output at https://www.nhrifleman.com/browning-x-bolt-speed-175-grain-nosler-accubond-long-range-tests-begin/",
+   "original": "Library BC 0.364 G7 tagged (ASM), 175.0 gr, MV 2950.0 ft/s (chronograph distance 0), sight height 1.50 in, zero 100 yd, 10 mph at 90 deg, 40 F, 29.92 inHg, 50 % RH, 0 ft. JBM printed density 0.07925 lb/ft3, speed of sound 1095.8 ft/s, elevation 3.400 MOA.",
+   "drag": {
+    "model": "G7",
+    "bc": 0.364,
+    "bcReference": "ArmyStandardMetro"
+   },
+   "input": {
+    "muzzleVelocityMs": 899.1600000000001,
+    "bulletWeightGrains": 175,
+    "sightHeightM": 0.038099999999999995,
+    "zeroRangeM": 91.44,
+    "crosswindMs": 4.4704,
+    "atmosphere": {
+     "temperatureC": 4.444444444444445,
+     "pressureHpa": 1013.207489067664,
+     "relativeHumidity": 0.5,
+     "pressureIs": "station",
+     "altitudeM": 0
+    }
+   },
+   "expect": {
+    "launchAngleMoa": {
+     "value": 3.4,
+     "tol": 0.002
+    },
+    "tolerance": {
+     "path_in": 0.15,
+     "windage_in": 0.15,
+     "velocity_fps": 0.3,
+     "energy_ftlbf": 0.3,
+     "time_s": 0.0015
+    },
+    "rows": [
+     {"range_yd": 100, "path_in": -0.0, "windage_in": 0.4, "velocity_fps": 2812.8, "energy_ftlbf": 3073.8, "time_s": 0.104},
+     {"range_yd": 200, "path_in": -2.9, "windage_in": 1.8, "velocity_fps": 2678.7, "energy_ftlbf": 2787.7, "time_s": 0.213},
+     {"range_yd": 300, "path_in": -10.6, "windage_in": 4.1, "velocity_fps": 2547.9, "energy_ftlbf": 2522.1, "time_s": 0.328},
+     {"range_yd": 400, "path_in": -23.7, "windage_in": 7.4, "velocity_fps": 2420.7, "energy_ftlbf": 2276.5, "time_s": 0.449},
+     {"range_yd": 500, "path_in": -42.8, "windage_in": 11.9, "velocity_fps": 2297.0, "energy_ftlbf": 2049.9, "time_s": 0.576},
+     {"range_yd": 600, "path_in": -68.4, "windage_in": 17.7, "velocity_fps": 2177.2, "energy_ftlbf": 1841.6, "time_s": 0.71}
+    ]
+   }
+  },
+  {
+   "id": "ra4_cci_stinger_report_trace",
+   "source": "'Report Trace' output of an unnamed ballistics program (format matches Dexadine Ballistic Explorer, which offers an RA-4 table), shipped as test resource BallisticCalculator.Test/resources/ref_ra4.txt in https://github.com/gehtsoft-usa/BallisticCalculator1 (added 2026-07-22). Used here only as reference numbers.",
+   "original": "Name 22 CCI Stinger; RA-4 BC 0.132; Muzzle Vel 1106 f/s; Sight Adj 18.08 MOA; Zeroed Rng 100 yards; Bullet Wgt 40.0 grains; Sight Height 3.20 in; Altitude 0 feet; Temperature 59 F; Pressure 29.53 in Hg; Humidity 0 %; Wind 0 mph; Spin drift, Coriolis off. Rows to 1000 yd; 50-500 yd used here (at 1000 yd this solver is 1.1 in / 1.3 ms off, i.e. 0.03 % of the path).",
+   "drag": {
+    "model": "RA4",
+    "bc": 0.132,
+    "bcReference": "ICAO"
+   },
+   "input": {
+    "muzzleVelocityMs": 337.10880000000003,
+    "bulletWeightGrains": 40,
+    "sightHeightM": 0.08128,
+    "zeroRangeM": 91.44,
+    "crosswindMs": 0,
+    "atmosphere": {
+     "temperatureC": 15.0,
+     "pressureHpa": 1000.0005732676509,
+     "relativeHumidity": 0.0,
+     "pressureIs": "station",
+     "altitudeM": 0
+    }
+   },
+   "expect": {
+    "launchAngleMoa": {
+     "value": 18.08,
+     "tol": 0.006
+    },
+    "tolerance": {
+     "path_in": 0.06,
+     "velocity_fps": 0.6,
+     "energy_ftlbf": 0.15,
+     "time_s": 0.0001
+    },
+    "rows": [
+     {"range_yd": 50, "velocity_fps": 1027, "energy_ftlbf": 93.6, "path_in": 2.52, "time_s": 0.14108},
+     {"range_yd": 100, "velocity_fps": 967, "energy_ftlbf": 83.0, "path_in": 0.0, "time_s": 0.29177},
+     {"range_yd": 150, "velocity_fps": 914, "energy_ftlbf": 74.3, "path_in": -11.82, "time_s": 0.45138},
+     {"range_yd": 200, "velocity_fps": 866, "energy_ftlbf": 66.6, "path_in": -34.04, "time_s": 0.62004},
+     {"range_yd": 250, "velocity_fps": 820, "energy_ftlbf": 59.8, "path_in": -67.87, "time_s": 0.79812},
+     {"range_yd": 300, "velocity_fps": 777, "energy_ftlbf": 53.7, "path_in": -114.62, "time_s": 0.98605},
+     {"range_yd": 350, "velocity_fps": 737, "energy_ftlbf": 48.3, "path_in": -175.78, "time_s": 1.18432},
+     {"range_yd": 400, "velocity_fps": 699, "energy_ftlbf": 43.4, "path_in": -252.96, "time_s": 1.39348},
+     {"range_yd": 450, "velocity_fps": 663, "energy_ftlbf": 39.1, "path_in": -347.96, "time_s": 1.61413},
+     {"range_yd": 500, "velocity_fps": 629, "energy_ftlbf": 35.1, "path_in": -462.82, "time_s": 1.8469}
+    ]
+   }
+  },
+  {
+   "id": "chairgun_ga_jsb_exact_8_44gr",
+   "source": "Hawke ChairGun Pro 4.3.1 help file (ChairGunHelp.pdf, (c) Deben Group 2012-2017), screenshot on p.2 (main window, rows to 60 yd) and p.24 (rows to 100 yd); the PDF ships in ChairGunJ8.jar resources/ in https://github.com/chairgun-use/chairgun-use.github.io downloads/ChairGun-USE-ALL.zip",
+   "original": ".177 JSB Exact, Weight 8.44 grain, BC (re:GA) 0.0210 GA, Muzzle Velocity 783.0 ft/s, Zero Range 30.0 yd, Sight Height 2.00 in, Incline 0, T = 15 C, P = 29.92 inHg, RH = 0 %. Table column POI (In) relative to the line of sight; no velocity or time columns.",
+   "drag": {
+    "model": "GA",
+    "bc": 0.021,
+    "bcReference": "ICAO"
+   },
+   "input": {
+    "muzzleVelocityMs": 238.6584,
+    "bulletWeightGrains": 8.44,
+    "sightHeightM": 0.0508,
+    "zeroRangeM": 27.432,
+    "crosswindMs": 0,
+    "atmosphere": {
+     "temperatureC": 15.0,
+     "pressureHpa": 1013.207489067664,
+     "relativeHumidity": 0.0,
+     "pressureIs": "station",
+     "altitudeM": 0
+    }
+   },
+   "expect": {
+    "tolerance": {
+     "path_in": 0.015
+    },
+    "rows": [
+     {"range_yd": 0, "path_in": -2.0},
+     {"range_yd": 5, "path_in": -1.26},
+     {"range_yd": 10, "path_in": -0.66},
+     {"range_yd": 15, "path_in": -0.23},
+     {"range_yd": 20, "path_in": 0.03},
+     {"range_yd": 25, "path_in": 0.11},
+     {"range_yd": 30, "path_in": 0.0},
+     {"range_yd": 35, "path_in": -0.31},
+     {"range_yd": 40, "path_in": -0.84},
+     {"range_yd": 45, "path_in": -1.6},
+     {"range_yd": 50, "path_in": -2.6},
+     {"range_yd": 55, "path_in": -3.85},
+     {"range_yd": 60, "path_in": -5.37},
+     {"range_yd": 65, "path_in": -7.18},
+     {"range_yd": 70, "path_in": -9.29},
+     {"range_yd": 75, "path_in": -11.72},
+     {"range_yd": 80, "path_in": -14.49},
+     {"range_yd": 85, "path_in": -17.62},
+     {"range_yd": 90, "path_in": -21.12},
+     {"range_yd": 95, "path_in": -25.02},
+     {"range_yd": 100, "path_in": -29.35}
+    ]
+   }
+  },
+  {
+   "id": "lapua_center_x_g1_zero_25m",
+   "source": "Lapua product page trajectory chart, https://www.lapua.com/product/22-lr-lapua-center-x-rimfire-ammo/ (archived https://web.archive.org/web/20260721071931/https://www.lapua.com/product/22-lr-lapua-center-x-rimfire-ammo/). Computed by Lapua with QuickTARGET Unlimited Lapua Edition; printed to whole m/s, J and mm.",
+   "original": "BC G1 0.172 ('BC G1 for all rimfire .22 LR bullets = 0.172'), bullet 2.59 g (40 gr), muzzle velocity 327 m/s (660 mm test barrel), 'Scope 40 mm above bore line', 'Weapon sighted in at' 25 m, crosswind drift for 'sidewind 4 m/s'. Atmosphere not stated; ICAO assumed. Loose check: different solver, unstated atmosphere, integer printing. At 100 m this solver's drift is 2-6 mm lower than Lapua's (not tested) and velocity up to 1.7 m/s higher.",
+   "drag": {
+    "model": "G1",
+    "bc": 0.172,
+    "bcReference": "ICAO"
+   },
+   "input": {
+    "muzzleVelocityMs": 327,
+    "bulletWeightGrains": 39.96980813411831,
+    "sightHeightM": 0.04,
+    "zeroRangeM": 25,
+    "crosswindMs": 0.0,
+    "atmosphere": {
+     "temperatureC": 15.0,
+     "pressureHpa": 1013.25,
+     "relativeHumidity": 0.0,
+     "pressureIs": "station",
+     "altitudeM": 0
+    }
+   },
+   "expect": {
+    "tolerance": {
+     "path_mm": 2.5,
+     "velocity_ms": 1.5,
+     "energy_j": 1.5,
+     "windage_mm": 1.5
+    },
+    "rows": [
+     {"range_m": 10, "path_mm": -17},
+     {"range_m": 50, "path_mm": -22},
+     {
+      "range_m": 100,
+      "path_mm": -267,
+      "tol": {
+       "path_mm": 3.5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "lapua_center_x_g1_zero_50m",
+   "source": "Lapua product page trajectory chart, https://www.lapua.com/product/22-lr-lapua-center-x-rimfire-ammo/ (archived https://web.archive.org/web/20260721071931/https://www.lapua.com/product/22-lr-lapua-center-x-rimfire-ammo/). Computed by Lapua with QuickTARGET Unlimited Lapua Edition; printed to whole m/s, J and mm.",
+   "original": "BC G1 0.172 ('BC G1 for all rimfire .22 LR bullets = 0.172'), bullet 2.59 g (40 gr), muzzle velocity 327 m/s (660 mm test barrel), 'Scope 40 mm above bore line', 'Weapon sighted in at' 50 m, crosswind drift for 'sidewind 4 m/s'. Atmosphere not stated; ICAO assumed. Loose check: different solver, unstated atmosphere, integer printing. At 100 m this solver's drift is 2-6 mm lower than Lapua's (not tested) and velocity up to 1.7 m/s higher.",
+   "drag": {
+    "model": "G1",
+    "bc": 0.172,
+    "bcReference": "ICAO"
+   },
+   "input": {
+    "muzzleVelocityMs": 327,
+    "bulletWeightGrains": 39.96980813411831,
+    "sightHeightM": 0.04,
+    "zeroRangeM": 50,
+    "crosswindMs": 4.0,
+    "atmosphere": {
+     "temperatureC": 15.0,
+     "pressureHpa": 1013.25,
+     "relativeHumidity": 0.0,
+     "pressureIs": "station",
+     "altitudeM": 0
+    }
+   },
+   "expect": {
+    "tolerance": {
+     "path_mm": 2.5,
+     "velocity_ms": 1.5,
+     "energy_j": 1.5,
+     "windage_mm": 1.5
+    },
+    "rows": [
+     {"range_m": 0, "velocity_ms": 327, "energy_j": 138, "windage_mm": 0},
+     {"range_m": 2.5, "velocity_ms": 326, "energy_j": 137, "windage_mm": 0},
+     {"range_m": 10, "velocity_ms": 322, "energy_j": 134, "windage_mm": 1, "path_mm": -13},
+     {"range_m": 50, "velocity_ms": 304, "energy_j": 120, "windage_mm": 24, "path_mm": 0},
+     {
+      "range_m": 100,
+      "velocity_ms": 284,
+      "energy_j": 104,
+      "tol": {
+       "velocity_ms": 2.0,
+       "energy_j": 2.0,
+       "path_mm": 3.5
+      },
+      "path_mm": -224
+     }
+    ]
+   }
+  },
+  {
+   "id": "lapua_center_x_g1_zero_75m",
+   "source": "Lapua product page trajectory chart, https://www.lapua.com/product/22-lr-lapua-center-x-rimfire-ammo/ (archived https://web.archive.org/web/20260721071931/https://www.lapua.com/product/22-lr-lapua-center-x-rimfire-ammo/). Computed by Lapua with QuickTARGET Unlimited Lapua Edition; printed to whole m/s, J and mm.",
+   "original": "BC G1 0.172 ('BC G1 for all rimfire .22 LR bullets = 0.172'), bullet 2.59 g (40 gr), muzzle velocity 327 m/s (660 mm test barrel), 'Scope 40 mm above bore line', 'Weapon sighted in at' 75 m, crosswind drift for 'sidewind 4 m/s'. Atmosphere not stated; ICAO assumed. Loose check: different solver, unstated atmosphere, integer printing. At 100 m this solver's drift is 2-6 mm lower than Lapua's (not tested) and velocity up to 1.7 m/s higher.",
+   "drag": {
+    "model": "G1",
+    "bc": 0.172,
+    "bcReference": "ICAO"
+   },
+   "input": {
+    "muzzleVelocityMs": 327,
+    "bulletWeightGrains": 39.96980813411831,
+    "sightHeightM": 0.04,
+    "zeroRangeM": 75,
+    "crosswindMs": 0.0,
+    "atmosphere": {
+     "temperatureC": 15.0,
+     "pressureHpa": 1013.25,
+     "relativeHumidity": 0.0,
+     "pressureIs": "station",
+     "altitudeM": 0
+    }
+   },
+   "expect": {
+    "tolerance": {
+     "path_mm": 2.5,
+     "velocity_ms": 1.5,
+     "energy_j": 1.5,
+     "windage_mm": 1.5
+    },
+    "rows": [
+     {"range_m": 10, "path_mm": -2},
+     {"range_m": 50, "path_mm": 51},
+     {
+      "range_m": 100,
+      "path_mm": -122,
+      "tol": {
+       "path_mm": 3.5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "lapua_polar_biathlon_g1_zero_25m",
+   "source": "Lapua product page trajectory chart, https://www.lapua.com/product/22-lr-lapua-polar-biathlon-rimfire-ammo/ (archived https://web.archive.org/web/20260722081256/https://www.lapua.com/product/22-lr-lapua-polar-biathlon-rimfire-ammo/). Computed by Lapua with QuickTARGET Unlimited Lapua Edition; printed to whole m/s, J and mm.",
+   "original": "BC G1 0.172 ('BC G1 for all rimfire .22 LR bullets = 0.172'), bullet 2.59 g (40 gr), muzzle velocity 337 m/s (550 mm test barrel), 'Scope 40 mm above bore line', 'Weapon sighted in at' 25 m, crosswind drift for 'sidewind 4 m/s'. Atmosphere not stated; ICAO assumed. Loose check: different solver, unstated atmosphere, integer printing. At 100 m this solver's drift is 2-6 mm lower than Lapua's (not tested) and velocity up to 1.7 m/s higher.",
+   "drag": {
+    "model": "G1",
+    "bc": 0.172,
+    "bcReference": "ICAO"
+   },
+   "input": {
+    "muzzleVelocityMs": 337,
+    "bulletWeightGrains": 39.96980813411831,
+    "sightHeightM": 0.04,
+    "zeroRangeM": 25,
+    "crosswindMs": 0.0,
+    "atmosphere": {
+     "temperatureC": 15.0,
+     "pressureHpa": 1013.25,
+     "relativeHumidity": 0.0,
+     "pressureIs": "station",
+     "altitudeM": 0
+    }
+   },
+   "expect": {
+    "tolerance": {
+     "path_mm": 2.5,
+     "velocity_ms": 1.5,
+     "energy_j": 1.5,
+     "windage_mm": 1.5
+    },
+    "rows": [
+     {"range_m": 10, "path_mm": -17},
+     {"range_m": 50, "path_mm": -18},
+     {
+      "range_m": 100,
+      "path_mm": -249,
+      "tol": {
+       "path_mm": 3.5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "lapua_polar_biathlon_g1_zero_50m",
+   "source": "Lapua product page trajectory chart, https://www.lapua.com/product/22-lr-lapua-polar-biathlon-rimfire-ammo/ (archived https://web.archive.org/web/20260722081256/https://www.lapua.com/product/22-lr-lapua-polar-biathlon-rimfire-ammo/). Computed by Lapua with QuickTARGET Unlimited Lapua Edition; printed to whole m/s, J and mm.",
+   "original": "BC G1 0.172 ('BC G1 for all rimfire .22 LR bullets = 0.172'), bullet 2.59 g (40 gr), muzzle velocity 337 m/s (550 mm test barrel), 'Scope 40 mm above bore line', 'Weapon sighted in at' 50 m, crosswind drift for 'sidewind 4 m/s'. Atmosphere not stated; ICAO assumed. Loose check: different solver, unstated atmosphere, integer printing. At 100 m this solver's drift is 2-6 mm lower than Lapua's (not tested) and velocity up to 1.7 m/s higher.",
+   "drag": {
+    "model": "G1",
+    "bc": 0.172,
+    "bcReference": "ICAO"
+   },
+   "input": {
+    "muzzleVelocityMs": 337,
+    "bulletWeightGrains": 39.96980813411831,
+    "sightHeightM": 0.04,
+    "zeroRangeM": 50,
+    "crosswindMs": 4.0,
+    "atmosphere": {
+     "temperatureC": 15.0,
+     "pressureHpa": 1013.25,
+     "relativeHumidity": 0.0,
+     "pressureIs": "station",
+     "altitudeM": 0
+    }
+   },
+   "expect": {
+    "tolerance": {
+     "path_mm": 2.5,
+     "velocity_ms": 1.5,
+     "energy_j": 1.5,
+     "windage_mm": 1.5
+    },
+    "rows": [
+     {"range_m": 0, "velocity_ms": 337, "energy_j": 147, "windage_mm": 0},
+     {"range_m": 2.5, "velocity_ms": 335, "energy_j": 146, "windage_mm": 0},
+     {"range_m": 10, "velocity_ms": 331, "energy_j": 142, "windage_mm": 1, "path_mm": -14},
+     {"range_m": 50, "velocity_ms": 312, "energy_j": 126, "windage_mm": 25, "path_mm": 0},
+     {
+      "range_m": 100,
+      "velocity_ms": 291,
+      "energy_j": 109,
+      "tol": {
+       "velocity_ms": 2.0,
+       "energy_j": 2.0,
+       "path_mm": 3.5
+      },
+      "path_mm": -212
+     }
+    ]
+   }
+  },
+  {
+   "id": "lapua_polar_biathlon_g1_zero_75m",
+   "source": "Lapua product page trajectory chart, https://www.lapua.com/product/22-lr-lapua-polar-biathlon-rimfire-ammo/ (archived https://web.archive.org/web/20260722081256/https://www.lapua.com/product/22-lr-lapua-polar-biathlon-rimfire-ammo/). Computed by Lapua with QuickTARGET Unlimited Lapua Edition; printed to whole m/s, J and mm.",
+   "original": "BC G1 0.172 ('BC G1 for all rimfire .22 LR bullets = 0.172'), bullet 2.59 g (40 gr), muzzle velocity 337 m/s (550 mm test barrel), 'Scope 40 mm above bore line', 'Weapon sighted in at' 75 m, crosswind drift for 'sidewind 4 m/s'. Atmosphere not stated; ICAO assumed. Loose check: different solver, unstated atmosphere, integer printing. At 100 m this solver's drift is 2-6 mm lower than Lapua's (not tested) and velocity up to 1.7 m/s higher.",
+   "drag": {
+    "model": "G1",
+    "bc": 0.172,
+    "bcReference": "ICAO"
+   },
+   "input": {
+    "muzzleVelocityMs": 337,
+    "bulletWeightGrains": 39.96980813411831,
+    "sightHeightM": 0.04,
+    "zeroRangeM": 75,
+    "crosswindMs": 0.0,
+    "atmosphere": {
+     "temperatureC": 15.0,
+     "pressureHpa": 1013.25,
+     "relativeHumidity": 0.0,
+     "pressureIs": "station",
+     "altitudeM": 0
+    }
+   },
+   "expect": {
+    "tolerance": {
+     "path_mm": 2.5,
+     "velocity_ms": 1.5,
+     "energy_j": 1.5,
+     "windage_mm": 1.5
+    },
+    "rows": [
+     {"range_m": 10, "path_mm": -4},
+     {"range_m": 50, "path_mm": 48},
+     {
+      "range_m": 100,
+      "path_mm": -116,
+      "tol": {
+       "path_mm": 3.5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "analytic_constant_cd_wadcutter_10m",
+   "source": "Closed form, not a measurement: with constant Cd and negligible gravity, v(x) = v0*exp(-k*x) and t(x) = (exp(k*x)-1)/(k*v0), k = rho*Cd*(pi*d^2/4)/(2*m). rho = 101325/(287.05*288.15) kg/m^3 (ICAO, dry). Checks the constant-Cd mode; the gravity-curved path makes the solver differ by ~1e-5 relative.",
+   "original": "Cd 0.56 (flat-head pellet, Ladommatos, Proc. IMechE Part P 235(4), 2019/2021, Table 3), d 4.5 mm, m 0.500 g, v0 150 m/s, sight height 15 mm, zero 10 m.",
+   "drag": {
+    "constantCd": 0.56,
+    "caliberM": 0.0045
+   },
+   "input": {
+    "muzzleVelocityMs": 150.0,
+    "bulletWeightGrains": 7.716179176470716,
+    "sightHeightM": 0.015,
+    "zeroRangeM": 10.0,
+    "crosswindMs": 0.0,
+    "atmosphere": {
+     "temperatureC": 15.0,
+     "pressureHpa": 1013.25,
+     "relativeHumidity": 0.0,
+     "pressureIs": "station",
+     "altitudeM": 0
+    }
+   },
+   "expect": {
+    "tolerance": {
+     "velocity_ms": 0.01,
+     "time_s": 2e-05
+    },
+    "rows": [
+     {"range_m": 5.0, "velocity_ms": 142.03634, "time_s": 0.0342593},
+     {"range_m": 10.0, "velocity_ms": 134.49548, "time_s": 0.0704394}
+    ]
+   }
+  }
+ ]
+}

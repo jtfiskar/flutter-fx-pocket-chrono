@@ -11,10 +11,26 @@ class SessionStorage {
   static const String _sessionsKey = 'chrono_sessions';
   static const String _corruptedBackupKey = 'chrono_sessions_corrupted';
 
+  /// Tail of the write queue. Every write is a read-modify-write of the
+  /// whole list, so two running at once could each load the old list and
+  /// the second would drop the first's change (a shot, or a removed group
+  /// analysis whose image has already been deleted). Writes therefore run
+  /// one at a time, in call order.
+  static Future<void> _writes = Future.value();
+
+  static Future<T> _serialised<T>(Future<T> Function() write) {
+    final result = _writes.then((_) => write());
+    _writes = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
   /// Save a session to storage.
   /// If session with same ID exists, it will be updated.
   /// Returns true on success, false on failure.
-  static Future<bool> saveSession(Session session) async {
+  static Future<bool> saveSession(Session session) =>
+      _serialised(() => _saveSession(session));
+
+  static Future<bool> _saveSession(Session session) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final sessions = await loadAllSessions();
@@ -101,7 +117,10 @@ class SessionStorage {
   }
 
   /// Delete a session by ID.
-  static Future<void> deleteSession(String sessionId) async {
+  static Future<void> deleteSession(String sessionId) =>
+      _serialised(() => _deleteSession(sessionId));
+
+  static Future<void> _deleteSession(String sessionId) async {
     final prefs = await SharedPreferences.getInstance();
     final sessions = await loadAllSessions();
 
@@ -112,10 +131,10 @@ class SessionStorage {
   }
 
   /// Delete all sessions.
-  static Future<void> deleteAllSessions() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_sessionsKey);
-  }
+  static Future<void> deleteAllSessions() => _serialised(() async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_sessionsKey);
+      });
 
   /// Get a single session by ID.
   static Future<Session?> getSession(String sessionId) async {
@@ -144,16 +163,28 @@ class SessionStorage {
     buffer.writeln('Bullet Weight (grains),${session.bulletWeightGrains}');
     buffer.writeln('Shot Count,${session.shotCount}');
     buffer.writeln('Average (fps),${session.averageFps.toStringAsFixed(1)}');
-    buffer.writeln('ES (fps),${session.extremeSpreadFps}');
+    buffer.writeln('ES (fps),${_csvFps(session.extremeSpreadFps)}');
     buffer.writeln('SD (fps),${session.standardDeviationFps.toStringAsFixed(1)}');
     buffer.writeln('');
 
     // Shot data
     buffer.writeln('Shot #,Velocity (fps),Time');
     for (final shot in session.shots) {
-      buffer.writeln('${shot.number},${shot.velocityFps},${shot.timestamp.toIso8601String()}');
+      buffer.writeln('${shot.number},${_csvFps(shot.velocityFps)},${shot.timestamp.toIso8601String()}');
     }
 
     return buffer.toString();
+  }
+
+  /// CSV text for an fps value, to 0.1 fps (matching the Average/SD
+  /// lines). Rounds first, then prints a whole result without a decimal
+  /// point, exactly as when velocities were ints: broadcast-device exports
+  /// are unchanged, and 899.96 or a float-noisy 12.000000000000227 print
+  /// as `900` / `12` rather than `900.0` / `12.0`.
+  static String _csvFps(double fps) {
+    final tenths = (fps * 10).round() / 10;
+    return tenths == tenths.roundToDouble()
+        ? tenths.toStringAsFixed(0)
+        : tenths.toStringAsFixed(1);
   }
 }

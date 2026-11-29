@@ -21,6 +21,15 @@ dependencies:
   # xml: removed - no bullet database
   provider: ^6.1.1
   wakelock_plus: ^1.2.8
+  # Group analysis: target photo from the gallery or camera, kept in the
+  # app documents directory.
+  image_picker: ^1.1.2
+  path_provider: ^2.1.5
+  # Pinned. 0.8.13+1 and later need Flutter >= 3.29 (this project's floor
+  # is 3.27), and 0.8.13+9 and later pull androidx.activity >= 1.11, which
+  # needs Android Gradle plugin 8.9.1 (this project builds with 8.7.3).
+  # Relax when both are raised.
+  image_picker_android: 0.8.13
 
 dev_dependencies:
   flutter_test:

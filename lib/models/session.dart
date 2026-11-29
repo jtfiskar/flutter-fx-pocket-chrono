@@ -1,4 +1,6 @@
 import 'dart:math';
+import 'ballistic_summary.dart';
+import 'group_analysis.dart';
 import 'shot.dart';
 
 /// Represents a shooting session with multiple shots and statistics.
@@ -18,12 +20,16 @@ class Session {
   /// Optional user-provided session name
   final String? name;
 
+  /// Target photo and group measured on it, if the user attached one.
+  final GroupAnalysis? groupAnalysis;
+
   const Session({
     required this.id,
     required this.createdAt,
     required this.bulletWeightGrains,
     required this.shots,
     this.name,
+    this.groupAnalysis,
   });
 
   /// Number of shots in session
@@ -41,7 +47,7 @@ class Session {
   /// Average velocity in FPS
   double get averageFps {
     if (shots.isEmpty) return 0;
-    final sum = shots.fold<int>(0, (sum, shot) => sum + shot.velocityFps);
+    final sum = shots.fold<double>(0, (sum, shot) => sum + shot.velocityFps);
     return sum / shots.length;
   }
 
@@ -49,19 +55,19 @@ class Session {
   double get averageMs => averageFps * 0.3048;
 
   /// Minimum velocity in FPS
-  int get minFps {
+  double get minFps {
     if (shots.isEmpty) return 0;
     return shots.map((s) => s.velocityFps).reduce(min);
   }
 
   /// Maximum velocity in FPS
-  int get maxFps {
+  double get maxFps {
     if (shots.isEmpty) return 0;
     return shots.map((s) => s.velocityFps).reduce(max);
   }
 
   /// Extreme spread (max - min) in FPS
-  int get extremeSpreadFps {
+  double get extremeSpreadFps {
     if (shots.length < 2) return 0;
     return maxFps - minFps;
   }
@@ -72,11 +78,16 @@ class Session {
     if (shots.isEmpty) return 0;
     final sorted = shots.map((s) => s.velocityFps).toList()..sort();
     final mid = sorted.length ~/ 2;
-    if (sorted.length.isOdd) return sorted[mid].toDouble();
+    if (sorted.length.isOdd) return sorted[mid];
     return (sorted[mid - 1] + sorted[mid]) / 2.0;
   }
 
-  /// Standard deviation in FPS
+  /// Population standard deviation in FPS: sqrt(Σ(v - mean)² / n).
+  ///
+  /// Divides by n, not n - 1. This is deliberate: it matches the official
+  /// FX Blue app, which showed 13.2 fps for a 42-shot string whose
+  /// population SD is 13.2-13.3 and whose sample SD is 13.4-13.5 (across
+  /// raw, truncated and rounded fps). Returns 0 below two shots.
   double get standardDeviationFps {
     if (shots.length < 2) return 0;
     final avg = averageFps;
@@ -101,16 +112,37 @@ class Session {
     return (grams * ms * ms) / 2000.0;
   }
 
+  /// BC and downrange-velocity statistics for the session's detail page,
+  /// or null when no shot carries either (most chronographs send neither).
+  BallisticSummary? get ballisticSummary => BallisticSummary.of(shots);
+
+  /// The session's most common drag model and its mean BC, for
+  /// prefilling a ballistics calculator. Null when no shot has a usable
+  /// BC. See [BallisticHint.of].
+  BallisticHint? get ballisticHint => BallisticHint.of(shots);
+
   /// Create a new session with an additional shot
   /// [timestamp] defaults to now. GATT chronographs pass the moment the
   /// shot notification arrived: rapid fire queues behind SharedPreferences
   /// writes, and stamping at persist time would record the storage delay
-  /// as the shot interval.
-  Session addShot(int velocityFps, {DateTime? timestamp}) {
+  /// as the shot interval. [bc], [dragModelId] and [pocketProBcType] are
+  /// what the chronograph reported for this shot (see [Shot]); a BC that
+  /// fails [Shot.plausibleBc] is dropped together with its drag model.
+  Session addShot(
+    double velocityFps, {
+    DateTime? timestamp,
+    double? bc,
+    int? dragModelId,
+    int? pocketProBcType,
+  }) {
+    final keptBc = Shot.plausibleBc(bc);
     final newShot = Shot(
       number: shots.length + 1,
       velocityFps: velocityFps,
       timestamp: timestamp ?? DateTime.now(),
+      bc: keptBc,
+      dragModelId: keptBc == null ? null : dragModelId,
+      pocketProBcType: keptBc == null ? null : pocketProBcType,
     );
     return Session(
       id: id,
@@ -118,6 +150,7 @@ class Session {
       bulletWeightGrains: bulletWeightGrains,
       shots: [...shots, newShot],
       name: name,
+      groupAnalysis: groupAnalysis,
     );
   }
 
@@ -135,10 +168,27 @@ class Session {
       bulletWeightGrains: bulletWeightGrains ?? this.bulletWeightGrains,
       shots: shots ?? this.shots,
       name: name ?? this.name,
+      groupAnalysis: groupAnalysis,
     );
   }
 
-  /// Create from JSON (for persistence)
+  /// This session with [analysis] attached, or with none when null.
+  Session withGroupAnalysis(GroupAnalysis? analysis) {
+    return Session(
+      id: id,
+      createdAt: createdAt,
+      bulletWeightGrains: bulletWeightGrains,
+      shots: shots,
+      name: name,
+      groupAnalysis: analysis,
+    );
+  }
+
+  /// Create from JSON (for persistence).
+  ///
+  /// `groupAnalysis` is optional (sessions saved before it existed have
+  /// none) and lenient: a malformed one reads as null instead of failing
+  /// the whole session.
   factory Session.fromJson(Map<String, dynamic> json) {
     return Session(
       id: json['id'] as String,
@@ -148,10 +198,16 @@ class Session {
           .map((s) => Shot.fromJson(s as Map<String, dynamic>))
           .toList(),
       name: json['name'] as String?,
+      groupAnalysis: GroupAnalysis.tryParse(json['groupAnalysis']),
     );
   }
 
-  /// Convert to JSON (for persistence)
+  /// Convert to JSON (for persistence).
+  ///
+  /// `groupAnalysis` is written only when there is one, so a session
+  /// without it serialises exactly as before. Older builds ignore the
+  /// key: they still load the session, but drop the analysis (and leave
+  /// its image file behind) if they re-save it.
   Map<String, dynamic> toJson() {
     return {
       'id': id,
@@ -159,6 +215,7 @@ class Session {
       'bulletWeightGrains': bulletWeightGrains,
       'shots': shots.map((s) => s.toJson()).toList(),
       'name': name,
+      if (groupAnalysis != null) 'groupAnalysis': groupAnalysis!.toJson(),
     };
   }
 

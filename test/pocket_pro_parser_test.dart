@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:chrono_lite/models/drag_model.dart';
 import 'package:chrono_lite/services/pocket_pro_client.dart';
 
 void main() {
@@ -83,6 +84,38 @@ void main() {
 
     test('returns null on invalid UTF-8', () {
       expect(PocketProVelocity.tryParse([0xFF, 0xFE, 0xFD]), isNull);
+    });
+  });
+
+  group('Pocket Pro BC and drag model', () {
+    // The Pocket Pro's bc_type enum (0 NONE, 1 G1, 2 G7, 3 RA4, 4 GA)
+    // differs from the True Ballistic's ids; the raw value is stored and
+    // DragModel.fromPocketProBcType decodes it.
+    test('bc_type decodes to the matching drag model', () {
+      const expected = {
+        '3200,1.5,0.213,1': DragModel.g1,
+        '3200,1.5,0.105,2': DragModel.g7,
+        '3200,1.5,0.300,3': DragModel.ra4,
+        '3200,1.5,0.031,4': DragModel.ga,
+      };
+      expected.forEach((text, model) {
+        final v = PocketProVelocity.tryParseString(text)!;
+        expect(DragModel.fromPocketProBcType(v.bcType), model, reason: text);
+      });
+    });
+
+    test('NONE and unknown bc_types map to no model', () {
+      final none = PocketProVelocity.tryParseString('3200,1.5,0,0')!;
+      expect(DragModel.fromPocketProBcType(none.bcType), isNull);
+      final unknown = PocketProVelocity.tryParseString('3200,1.5,0.2,7')!;
+      expect(unknown.bcType, 7);
+      expect(DragModel.fromPocketProBcType(unknown.bcType), isNull);
+    });
+
+    test('the two id spaces really differ', () {
+      // Id 3 is G1 on the True Ballistic but RA4 on the Pocket Pro.
+      expect(DragModel.fromTrueBallisticId(3), DragModel.g1);
+      expect(DragModel.fromPocketProBcType(3), DragModel.ra4);
     });
   });
 
