@@ -4,9 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/broadcast_data.dart';
 import '../models/chronograph_device.dart';
+import '../models/group_analysis.dart';
 import '../models/session.dart';
 import '../models/shot.dart';
 import '../services/session_storage.dart';
+import '../services/target_image_store.dart';
 
 /// Central state management for Chrono Lite app.
 ///
@@ -16,6 +18,12 @@ import '../services/session_storage.dart';
 /// - Saved sessions history
 /// - User preferences (units, bullet weight)
 class AppState extends ChangeNotifier {
+  AppState({TargetImageStore? imageStore})
+      : imageStore = imageStore ?? TargetImageStore.instance;
+
+  /// Where sessions' target photos live (see [setGroupAnalysis]).
+  final TargetImageStore imageStore;
+
   // ============================================================
   // Device State
   // ============================================================
@@ -323,10 +331,57 @@ class AppState extends ChangeNotifier {
     return _recordShot(velocityFps, -1);
   }
 
-  /// Delete a saved session by ID.
+  /// Delete a saved session by ID, and its target photo if it has one.
   Future<void> deleteSession(String sessionId) async {
+    // Storage, not the in-memory list: that can lag behind a save.
+    final stored = await SessionStorage.getSession(sessionId);
+    final images = {
+      stored?.groupAnalysis?.imagePath,
+      if (_currentSession?.id == sessionId)
+        _currentSession!.groupAnalysis?.imagePath,
+    };
     await SessionStorage.deleteSession(sessionId);
+    // A deleted current session is re-saved by its next shot (existing
+    // behaviour); it must not come back pointing at a deleted image.
+    if (_currentSession?.id == sessionId) {
+      _currentSession = _currentSession!.withGroupAnalysis(null);
+    }
+    for (final path in images) {
+      await imageStore.delete(path);
+    }
     await _loadSavedSessions();
+  }
+
+  /// Attach [analysis] to session [sessionId], replace its analysis, or
+  /// (null) remove it. When the image changes or goes, the old file is
+  /// deleted once the session is saved without it. Returns false if the
+  /// session is unknown or could not be saved; nothing changes then.
+  ///
+  /// The current session is updated in memory first, as
+  /// [_attachDownrange] does, so a shot persisted meanwhile carries the
+  /// analysis rather than overwriting it.
+  Future<bool> setGroupAnalysis(
+      String sessionId, GroupAnalysis? analysis) async {
+    final isCurrent = _currentSession?.id == sessionId;
+    final base = isCurrent
+        ? _currentSession
+        : await SessionStorage.getSession(sessionId);
+    if (base == null) return false;
+    final oldImage = base.groupAnalysis?.imagePath;
+    final updated = base.withGroupAnalysis(analysis);
+    if (isCurrent) _currentSession = updated;
+    if (!await SessionStorage.saveSession(updated)) {
+      if (isCurrent && _currentSession?.id == sessionId) {
+        _currentSession = _currentSession!.withGroupAnalysis(base.groupAnalysis);
+      }
+      notifyListeners();
+      return false;
+    }
+    if (oldImage != null && oldImage != analysis?.imagePath) {
+      await imageStore.delete(oldImage);
+    }
+    await _loadSavedSessions();
+    return true;
   }
 
   /// Get a saved session by ID.

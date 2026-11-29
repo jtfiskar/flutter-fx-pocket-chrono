@@ -9,6 +9,8 @@ import '../widgets/histogram.dart';
 import '../widgets/trend_chart.dart';
 import '../widgets/shot_list.dart';
 import '../services/session_storage.dart';
+import '../services/target_image_store.dart';
+import '../widgets/group_analysis_card.dart';
 import 'ballistics_table_page.dart';
 
 /// Format a single shot's energy using a session's saved bullet weight.
@@ -28,11 +30,18 @@ String _formatSessionEnergy(double fps, Session session, bool useFtLbs) {
 /// Detailed view of a saved session: header card, average velocity hero,
 /// 6-cell stats panel, downrange / ballistic block (only when the
 /// chronograph sent BC or downrange data), histogram, trend chart, full
-/// shot table, and export/share actions.
+/// shot table, group analysis of a target photo, and export/share actions.
 class SessionDetailPage extends StatelessWidget {
   final String sessionId;
 
-  const SessionDetailPage({super.key, required this.sessionId});
+  /// How a target photo is chosen; replaced by a fake in tests.
+  final PickTargetImage pickImage;
+
+  const SessionDetailPage({
+    super.key,
+    required this.sessionId,
+    this.pickImage = pickTargetImage,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -107,6 +116,12 @@ class SessionDetailPage extends StatelessWidget {
                     const SizedBox(height: 12),
                     _ballisticsEntry(context, session, appState),
                   ],
+                  const SizedBox(height: 12),
+                  GroupAnalysisSection(
+                    session: session,
+                    appState: appState,
+                    pickImage: pickImage,
+                  ),
                   const SizedBox(height: 14),
                   _actionRow(context, session),
                 ],

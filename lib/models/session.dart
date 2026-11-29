@@ -1,5 +1,6 @@
 import 'dart:math';
 import 'ballistic_summary.dart';
+import 'group_analysis.dart';
 import 'shot.dart';
 
 /// Represents a shooting session with multiple shots and statistics.
@@ -19,12 +20,16 @@ class Session {
   /// Optional user-provided session name
   final String? name;
 
+  /// Target photo and group measured on it, if the user attached one.
+  final GroupAnalysis? groupAnalysis;
+
   const Session({
     required this.id,
     required this.createdAt,
     required this.bulletWeightGrains,
     required this.shots,
     this.name,
+    this.groupAnalysis,
   });
 
   /// Number of shots in session
@@ -145,6 +150,7 @@ class Session {
       bulletWeightGrains: bulletWeightGrains,
       shots: [...shots, newShot],
       name: name,
+      groupAnalysis: groupAnalysis,
     );
   }
 
@@ -162,10 +168,27 @@ class Session {
       bulletWeightGrains: bulletWeightGrains ?? this.bulletWeightGrains,
       shots: shots ?? this.shots,
       name: name ?? this.name,
+      groupAnalysis: groupAnalysis,
     );
   }
 
-  /// Create from JSON (for persistence)
+  /// This session with [analysis] attached, or with none when null.
+  Session withGroupAnalysis(GroupAnalysis? analysis) {
+    return Session(
+      id: id,
+      createdAt: createdAt,
+      bulletWeightGrains: bulletWeightGrains,
+      shots: shots,
+      name: name,
+      groupAnalysis: analysis,
+    );
+  }
+
+  /// Create from JSON (for persistence).
+  ///
+  /// `groupAnalysis` is optional (sessions saved before it existed have
+  /// none) and lenient: a malformed one reads as null instead of failing
+  /// the whole session.
   factory Session.fromJson(Map<String, dynamic> json) {
     return Session(
       id: json['id'] as String,
@@ -175,10 +198,16 @@ class Session {
           .map((s) => Shot.fromJson(s as Map<String, dynamic>))
           .toList(),
       name: json['name'] as String?,
+      groupAnalysis: GroupAnalysis.tryParse(json['groupAnalysis']),
     );
   }
 
-  /// Convert to JSON (for persistence)
+  /// Convert to JSON (for persistence).
+  ///
+  /// `groupAnalysis` is written only when there is one, so a session
+  /// without it serialises exactly as before. Older builds ignore the
+  /// key: they still load the session, but drop the analysis (and leave
+  /// its image file behind) if they re-save it.
   Map<String, dynamic> toJson() {
     return {
       'id': id,
@@ -186,6 +215,7 @@ class Session {
       'bulletWeightGrains': bulletWeightGrains,
       'shots': shots.map((s) => s.toJson()).toList(),
       'name': name,
+      if (groupAnalysis != null) 'groupAnalysis': groupAnalysis!.toJson(),
     };
   }
 
