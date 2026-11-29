@@ -9,6 +9,7 @@ import '../widgets/histogram.dart';
 import '../widgets/trend_chart.dart';
 import '../widgets/shot_list.dart';
 import '../services/session_storage.dart';
+import 'ballistics_table_page.dart';
 
 /// Format a single shot's energy using a session's saved bullet weight.
 ///
@@ -102,6 +103,10 @@ class SessionDetailPage extends StatelessWidget {
                   ],
                   const SizedBox(height: 12),
                   _shotTableCard(session, appState),
+                  if (session.shots.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _ballisticsEntry(context, session, appState),
+                  ],
                   const SizedBox(height: 14),
                   _actionRow(context, session),
                 ],
@@ -738,6 +743,69 @@ class SessionDetailPage extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Entry point to the trajectory table, fed from this session's average
+  /// velocity and bullet weight.
+  Widget _ballisticsEntry(
+      BuildContext context, Session session, AppState appState) {
+    return Material(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => BallisticsTablePage(
+              muzzleVelocityFps: session.averageFps,
+              bulletWeightGrains: session.bulletWeightGrains,
+              title: session.displayTitle,
+              useFps: appState.useFps,
+              useFtLbs: appState.useFtLbs,
+            ),
+          ),
+        ),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.timeline, size: 18, color: AppColors.accent),
+              SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'BALLISTICS TABLE',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                        letterSpacing: 1.4,
+                      ),
+                    ),
+                    SizedBox(height: 3),
+                    Text(
+                      'Drop, hold and energy from the average velocity',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right, color: AppColors.textTertiary),
+            ],
+          ),
+        ),
       ),
     );
   }

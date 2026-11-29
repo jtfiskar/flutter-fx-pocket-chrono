@@ -52,11 +52,25 @@ class _NumberInputDialogState extends State<NumberInputDialog> {
       return;
     }
     if (value < widget.minValue || value > widget.maxValue) {
-      setState(() =>
-          _errorText = '${widget.minValue.toInt()} - ${widget.maxValue.toInt()}');
+      setState(() => _errorText =
+          '${_fmt(widget.minValue)} - ${_fmt(widget.maxValue)}');
       return;
     }
     setState(() => _errorText = null);
+  }
+
+  /// Whole bounds print as integers; fractional ones (e.g. a 0.001 BC
+  /// minimum) keep their digits instead of truncating to 0.
+  static String _fmt(double v) {
+    if (v == v.roundToDouble()) return v.toInt().toString();
+    // Fixed 4 dp, then drop trailing zeros and a bare trailing dot
+    // (1.00001 -> "1.0000" -> "1", 0.0010 -> "0.001").
+    var s = v.toStringAsFixed(4);
+    while (s.endsWith('0')) {
+      s = s.substring(0, s.length - 1);
+    }
+    if (s.endsWith('.')) s = s.substring(0, s.length - 1);
+    return s;
   }
 
   void _submit() {
@@ -133,7 +147,7 @@ class _NumberInputDialogState extends State<NumberInputDialog> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Range: ${widget.minValue.toInt()} - ${widget.maxValue.toInt()} ${widget.suffix}',
+            'Range: ${_fmt(widget.minValue)} - ${_fmt(widget.maxValue)} ${widget.suffix}',
             style: const TextStyle(
               fontSize: 12,
               color: AppColors.textTertiary,
