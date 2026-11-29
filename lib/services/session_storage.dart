@@ -144,16 +144,28 @@ class SessionStorage {
     buffer.writeln('Bullet Weight (grains),${session.bulletWeightGrains}');
     buffer.writeln('Shot Count,${session.shotCount}');
     buffer.writeln('Average (fps),${session.averageFps.toStringAsFixed(1)}');
-    buffer.writeln('ES (fps),${session.extremeSpreadFps}');
+    buffer.writeln('ES (fps),${_csvFps(session.extremeSpreadFps)}');
     buffer.writeln('SD (fps),${session.standardDeviationFps.toStringAsFixed(1)}');
     buffer.writeln('');
 
     // Shot data
     buffer.writeln('Shot #,Velocity (fps),Time');
     for (final shot in session.shots) {
-      buffer.writeln('${shot.number},${shot.velocityFps},${shot.timestamp.toIso8601String()}');
+      buffer.writeln('${shot.number},${_csvFps(shot.velocityFps)},${shot.timestamp.toIso8601String()}');
     }
 
     return buffer.toString();
+  }
+
+  /// CSV text for an fps value, to 0.1 fps (matching the Average/SD
+  /// lines). Rounds first, then prints a whole result without a decimal
+  /// point, exactly as when velocities were ints: broadcast-device exports
+  /// are unchanged, and 899.96 or a float-noisy 12.000000000000227 print
+  /// as `900` / `12` rather than `900.0` / `12.0`.
+  static String _csvFps(double fps) {
+    final tenths = (fps * 10).round() / 10;
+    return tenths == tenths.roundToDouble()
+        ? tenths.toStringAsFixed(0)
+        : tenths.toStringAsFixed(1);
   }
 }

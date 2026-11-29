@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:chrono_lite/models/drag_model.dart';
 import 'package:chrono_lite/services/true_ballistic_client.dart';
 
 /// Expected values were computed from the reference chain in
@@ -256,6 +257,85 @@ void main() {
     });
   });
 
+  group('captured 0x0B packets from a real True Ballistic', () {
+    // 42 notifications captured from an HCI snoop log of the official FX
+    // app (com.basepaintball.fxblue 2.1) on a Pixel 7a, 2026-11-29: one
+    // "replay stored shot" burst of 40, then two single replays that
+    // repeat the burst's last packet byte for byte. Air rifle, drag model
+    // GA on every packet. Expected Hz, fps (to 0.1) and BC (to 1e-6) were
+    // decoded independently of this parser, from the documented layout.
+    const vectors = <(String, String, int, double, double)>[
+      ('01', '0b00c89d3e13b3b506', 22447, 1048.8, 0.144240),
+      ('02', '0b00c78b3e0bd88206', 22327, 1043.2, 0.136568),
+      ('03', '0b00c7a43e0c095406', 22338, 1043.8, 0.136754),
+      ('04', '0b00c8e33e176bf506', 22477, 1050.2, 0.147873),
+      ('05', '0b00c8d63e0da6c606', 22472, 1050.0, 0.138332),
+      ('06', '0b00c7ae3e1580e406', 22342, 1043.9, 0.145999),
+      ('07', '0b00c67b3e0c8e8906', 22208, 1037.7, 0.137262),
+      ('08', '0b00c7a33e0ad02e06', 22338, 1043.8, 0.135560),
+      ('09', '0b00c9a73e158de506', 22563, 1054.3, 0.146049),
+      ('10', '0b00cb123e11a9a506', 22722, 1061.7, 0.142249),
+      ('11', '0b00c72b3e0ccd3906', 22285, 1041.3, 0.137502),
+      ('12', '0b00c79e3e0d7c6d06', 22335, 1043.6, 0.138170),
+      ('13', '0b00cb083e182ede06', 22717, 1061.5, 0.148616),
+      ('14', '0b00c85a3e13b89406', 22418, 1047.5, 0.144259),
+      ('15', '0b00ca443e10bbf206', 22632, 1057.5, 0.141342),
+      ('16', '0b00c6db3e09331606', 22250, 1039.6, 0.133984),
+      ('17', '0b00c8863e0e6ca706', 22437, 1048.4, 0.139086),
+      ('18', '0b00c8aa3e0d9c8706', 22453, 1049.1, 0.138292),
+      ('19', '0b00c8993e0d469006', 22445, 1048.8, 0.137964),
+      ('20', '0b00cb333e11b43a06', 22736, 1062.4, 0.142289),
+      ('21', '0b00c40e3de14d4506', 21937, 1025.0, 0.110011),
+      ('22', '0b00c5c63de8adb506', 22129, 1034.0, 0.113613),
+      ('23', '0b00c4ba3e039dbe06', 22012, 1028.5, 0.128531),
+      ('24', '0b00cc143e0be6d306', 22835, 1067.0, 0.136623),
+      ('25', '0b00c8f63e0aa5a506', 22486, 1050.7, 0.135398),
+      ('26', '0b00c5e03df29eb906', 22140, 1034.5, 0.118467),
+      ('27', '0b00c5903debdce706', 22105, 1032.9, 0.115167),
+      ('28', '0b00c2f93de71ee106', 21816, 1019.4, 0.112852),
+      ('29', '0b00c7633df6816706', 22310, 1042.4, 0.120364),
+      ('30', '0b00c4cd3df5a20d06', 22020, 1028.9, 0.119938),
+      ('31', '0b00c04a3de028c806', 21515, 1005.3, 0.109453),
+      ('32', '0b00cb563e03bce906', 22752, 1063.1, 0.128650),
+      ('33', '0b00c3e43df11b6106', 21918, 1024.1, 0.117728),
+      ('34', '0b00c8273dfbb58c06', 22395, 1046.4, 0.122905),
+      ('35', '0b00c36f3ded284806', 21867, 1021.7, 0.115799),
+      ('36', '0b00c5933de744df06', 22107, 1033.0, 0.112924),
+      ('37', '0b00c4a03dea1c2506', 22001, 1028.0, 0.114311),
+      ('38', '0b00c6df3df656ce06', 22252, 1039.7, 0.120283),
+      ('39', '0b00c94a3e0a4d6506', 22522, 1052.4, 0.135061),
+      ('40', '0b00c5003dfde99106', 22043, 1030.0, 0.123981),
+      ('41', '0b00c5003dfde99106', 22043, 1030.0, 0.123981),
+      ('42', '0b00c5003dfde99106', 22043, 1030.0, 0.123981),
+    ];
+
+    List<int> hex(String h) => [
+          for (var i = 0; i < h.length; i += 2)
+            int.parse(h.substring(i, i + 2), radix: 16),
+        ];
+
+    test('every packet decodes to its velocity, BC and drag model', () {
+      for (final (name, bytes, hz, fps, bc) in vectors) {
+        final shot = TrueBallisticParser.parse(hex(bytes));
+        expect(shot, isNotNull, reason: name);
+        expect(shot!.packetType, TrueBallisticParser.typeBallistic,
+            reason: name);
+        expect(shot.hertz, hz, reason: name);
+        expect(shot.velocityFps, closeTo(fps, 0.05), reason: name);
+        expect(shot.bc, closeTo(bc, 5e-7), reason: name);
+        expect(shot.dragModelId, 6, reason: name);
+        expect(shot.dragModel, TrueBallisticDragModel.ga, reason: name);
+        expect(shot.dragModel!.canonical, DragModel.ga, reason: name);
+      }
+    });
+
+    test('worked example: captured_40', () {
+      final shot = TrueBallisticParser.parse(hex('0b00c5003dfde99106'))!;
+      expect(shot.velocityMs, closeTo(313.935, 0.001));
+      expect(shot.toString(), contains('BC 0.124 GA'));
+    });
+  });
+
   group('3rd party interface (0x162B)', () {
     List<int> ascii(String s) => s.codeUnits;
 
@@ -283,6 +363,86 @@ void main() {
           TrueBallisticParser.parseThirdParty(ascii('65535-00001-00000 '));
       expect(d!.muzzleFps, closeTo(6553.5, 1e-9));
       expect(d.fps50m, closeTo(0.1, 1e-9));
+    });
+
+    test('accepts the quoted form a real unit returned on READ', () {
+      // Exact bytes of a READ of ...162B on a True Ballistic (2026-11-29):
+      // 19 bytes, the 17-character string wrapped in literal quotes. The
+      // 50 / 100 m fields are 00000 because the last shot was a replay.
+      const read = [
+        0x22, 0x31, 0x30, 0x32, 0x39, 0x37, 0x2d, 0x30, 0x30, 0x30, //
+        0x30, 0x30, 0x2d, 0x30, 0x30, 0x30, 0x30, 0x30, 0x22,
+      ];
+      expect(String.fromCharCodes(read), '"10297-00000-00000"');
+      final d = TrueBallisticParser.parseThirdParty(read);
+      expect(d, isNotNull);
+      expect(d!.muzzleFps, closeTo(1029.7, 1e-9));
+      expect(d.fps50m, isNull);
+      expect(d.fps100m, isNull);
+      expect(d.hasDownrange, isFalse);
+    });
+
+    test('quoted and unquoted forms decode identically', () {
+      for (final text in ['20434-20441-20623', '"20434-20441-20623"']) {
+        final d = TrueBallisticParser.parseThirdParty(ascii(text))!;
+        expect(d.muzzleFps, closeTo(2043.4, 1e-9), reason: text);
+        expect(d.fps50m, closeTo(2044.1, 1e-9), reason: text);
+        expect(d.fps100m, closeTo(2062.3, 1e-9), reason: text);
+      }
+    });
+
+    test('rejects unbalanced or doubled quotes and a quoted boot string', () {
+      for (final bad in [
+        '"10297-00000-00000', // opening quote only
+        '10297-00000-00000"', // closing quote only
+        '""10297-00000-00000""', // two pairs
+        '"Boot"',
+        '""',
+      ]) {
+        expect(TrueBallisticParser.parseThirdParty(ascii(bad)), isNull,
+            reason: bad);
+      }
+    });
+
+    test('ignores trailing NULs and whitespace around the string', () {
+      for (final bytes in [
+        [...ascii('20434-20441-20623'), 0],
+        [...ascii('20434-20441-20623'), 0, 0, 0],
+        [...ascii('"10297-00000-00000"'), 0],
+        [...ascii(' "10297-00000-00000" \r\n'), 0],
+      ]) {
+        final d = TrueBallisticParser.parseThirdParty(bytes);
+        expect(d, isNotNull, reason: '$bytes');
+      }
+      final d = TrueBallisticParser.parseThirdParty(
+        [...ascii('"10297-00000-00000"'), 0, 0],
+      )!;
+      expect(d.muzzleFps, closeTo(1029.7, 1e-9));
+    });
+
+    test('a NUL anywhere but the end is still rejected', () {
+      expect(
+        TrueBallisticParser.parseThirdParty(
+          [...ascii('20434'), 0, ...ascii('-20441-20623')],
+        ),
+        isNull,
+      );
+      expect(TrueBallisticParser.parseThirdParty([0, 0]), isNull);
+    });
+
+    test('rejects a sign or inner whitespace in a field', () {
+      // int.tryParse accepts all of these; the firmware never sends them.
+      for (final bad in [
+        '+1234-20441-20623',
+        '20434-+2044-20623',
+        ' 2043-20441-20623',
+        '20434- 2044-20623',
+        '2043 -20441-20623',
+        '"+1029-00000-00000"',
+      ]) {
+        expect(TrueBallisticParser.parseThirdParty(ascii(bad)), isNull,
+            reason: bad);
+      }
     });
 
     test('ignores the boot placeholder and empty payloads', () {

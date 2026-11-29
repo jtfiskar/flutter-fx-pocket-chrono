@@ -57,6 +57,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final PocketProClient _pocketProClient = PocketProClient();
   final TrueBallisticClient _trueBallisticClient = TrueBallisticClient();
   StreamSubscription? _gattShotSub;
+  StreamSubscription<TrueBallisticDownrange>? _gattDownrangeSub;
   StreamSubscription<BluetoothConnectionState>? _gattConnectionSub;
   // Device type per remoteId for adverts we've identified as GATT
   // chronographs, so the selection callback can tell them from
@@ -99,6 +100,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _deviceLossTimer?.cancel();
     _scanWatchdog?.cancel();
     _gattShotSub?.cancel();
+    _gattDownrangeSub?.cancel();
     _gattConnectionSub?.cancel();
     _pocketProClient.dispose();
     _trueBallisticClient.dispose();
@@ -432,6 +434,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     // Wire streams (cancel any previous wiring first).
     await _gattShotSub?.cancel();
+    await _gattDownrangeSub?.cancel();
+    _gattDownrangeSub = null;
     await _gattConnectionSub?.cancel();
     if (stale()) return;
 
@@ -441,11 +445,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         context.read<AppState>().processGattVelocity(
               remoteId: deviceId,
               name: name,
-              fps: shot.velocityFps.round(),
+              fps: shot.velocityFps,
               deviceType: kind,
               batteryPercent: _trueBallisticClient.batteryPercent,
               firmwareVersion: _trueBallisticClient.firmwareVersion,
+              bc: shot.bc,
+              dragModelId: shot.dragModelId,
             );
+      });
+      // Fitted 50 / 100 m velocities arrive on their own characteristic
+      // just after the shot; AppState attaches them to that shot.
+      _gattDownrangeSub = _trueBallisticClient.downrangeStream.listen((d) {
+        if (stale()) return;
+        appState.processGattDownrange(
+          muzzleFps: d.muzzleFps,
+          velocity50mFps: d.fps50m,
+          velocity100mFps: d.fps100m,
+        );
       });
     } else {
       _gattShotSub = _pocketProClient.velocityStream.listen((v) {
@@ -453,8 +469,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         context.read<AppState>().processGattVelocity(
               remoteId: deviceId,
               name: name,
-              fps: v.velocityFps.round(),
+              fps: v.velocityFps,
               deviceType: kind,
+              // A BC of 0 or drag model NONE means the packet carried
+              // no BC; AppState drops a non-positive BC.
+              bc: v.bcType == 0 ? null : v.bc,
+              pocketProBcType: v.bcType,
             );
       });
     }
@@ -543,6 +563,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _gattAttemptSeq++;
     await _gattShotSub?.cancel();
     _gattShotSub = null;
+    await _gattDownrangeSub?.cancel();
+    _gattDownrangeSub = null;
     await _gattConnectionSub?.cancel();
     _gattConnectionSub = null;
     await _pocketProClient.disconnect();
@@ -705,7 +727,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _recordDemoShot(AppState appState) {
     if (_demoGenerator == null) return;
     final velocity = _demoGenerator!.generateVelocity();
-    appState.recordShot(velocity);
+    appState.recordShot(velocity.toDouble());
   }
 
   String _altVelocity(AppState appState) {
@@ -714,7 +736,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (appState.useFps) {
       return (fps * 0.3048).toStringAsFixed(0);
     }
-    return fps.toString();
+    return fps.toStringAsFixed(0);
   }
 
   String _ftLbsValue(AppState appState) {

@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'ballistic_summary.dart';
 import 'shot.dart';
 
 /// Represents a shooting session with multiple shots and statistics.
@@ -41,7 +42,7 @@ class Session {
   /// Average velocity in FPS
   double get averageFps {
     if (shots.isEmpty) return 0;
-    final sum = shots.fold<int>(0, (sum, shot) => sum + shot.velocityFps);
+    final sum = shots.fold<double>(0, (sum, shot) => sum + shot.velocityFps);
     return sum / shots.length;
   }
 
@@ -49,19 +50,19 @@ class Session {
   double get averageMs => averageFps * 0.3048;
 
   /// Minimum velocity in FPS
-  int get minFps {
+  double get minFps {
     if (shots.isEmpty) return 0;
     return shots.map((s) => s.velocityFps).reduce(min);
   }
 
   /// Maximum velocity in FPS
-  int get maxFps {
+  double get maxFps {
     if (shots.isEmpty) return 0;
     return shots.map((s) => s.velocityFps).reduce(max);
   }
 
   /// Extreme spread (max - min) in FPS
-  int get extremeSpreadFps {
+  double get extremeSpreadFps {
     if (shots.length < 2) return 0;
     return maxFps - minFps;
   }
@@ -72,11 +73,16 @@ class Session {
     if (shots.isEmpty) return 0;
     final sorted = shots.map((s) => s.velocityFps).toList()..sort();
     final mid = sorted.length ~/ 2;
-    if (sorted.length.isOdd) return sorted[mid].toDouble();
+    if (sorted.length.isOdd) return sorted[mid];
     return (sorted[mid - 1] + sorted[mid]) / 2.0;
   }
 
-  /// Standard deviation in FPS
+  /// Population standard deviation in FPS: sqrt(Σ(v - mean)² / n).
+  ///
+  /// Divides by n, not n - 1. This is deliberate: it matches the official
+  /// FX Blue app, which showed 13.2 fps for a 42-shot string whose
+  /// population SD is 13.2-13.3 and whose sample SD is 13.4-13.5 (across
+  /// raw, truncated and rounded fps). Returns 0 below two shots.
   double get standardDeviationFps {
     if (shots.length < 2) return 0;
     final avg = averageFps;
@@ -101,16 +107,37 @@ class Session {
     return (grams * ms * ms) / 2000.0;
   }
 
+  /// BC and downrange-velocity statistics for the session's detail page,
+  /// or null when no shot carries either (most chronographs send neither).
+  BallisticSummary? get ballisticSummary => BallisticSummary.of(shots);
+
+  /// The session's most common drag model and its mean BC, for
+  /// prefilling a ballistics calculator. Null when no shot has a usable
+  /// BC. See [BallisticHint.of].
+  BallisticHint? get ballisticHint => BallisticHint.of(shots);
+
   /// Create a new session with an additional shot
   /// [timestamp] defaults to now. GATT chronographs pass the moment the
   /// shot notification arrived: rapid fire queues behind SharedPreferences
   /// writes, and stamping at persist time would record the storage delay
-  /// as the shot interval.
-  Session addShot(int velocityFps, {DateTime? timestamp}) {
+  /// as the shot interval. [bc], [dragModelId] and [pocketProBcType] are
+  /// what the chronograph reported for this shot (see [Shot]); a BC that
+  /// fails [Shot.plausibleBc] is dropped together with its drag model.
+  Session addShot(
+    double velocityFps, {
+    DateTime? timestamp,
+    double? bc,
+    int? dragModelId,
+    int? pocketProBcType,
+  }) {
+    final keptBc = Shot.plausibleBc(bc);
     final newShot = Shot(
       number: shots.length + 1,
       velocityFps: velocityFps,
       timestamp: timestamp ?? DateTime.now(),
+      bc: keptBc,
+      dragModelId: keptBc == null ? null : dragModelId,
+      pocketProBcType: keptBc == null ? null : pocketProBcType,
     );
     return Session(
       id: id,
