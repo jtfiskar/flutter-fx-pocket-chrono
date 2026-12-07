@@ -15,13 +15,15 @@ class PocketProVelocity {
   final double velocityFps;
   final double angle;
 
-  /// BC and the firmware's drag-model enum, both PARSED BUT UNUSED —
-  /// Chrono Lite only displays velocity/energy. Kept because the packet
-  /// carries them and dropping fields at the parse layer makes the next
-  /// person re-derive the format.
+  /// BC and the firmware's drag-model enum. Stored with each shot
+  /// (`Shot.bc`, `Shot.pocketProBcType`) when [bcType] is not NONE and
+  /// [bc] is plausible, but not yet used in the session summary or the
+  /// ballistic hint: it is unconfirmed whether [bc] is a per-shot
+  /// measurement or the BC configured on the device.
   ///
-  /// If anything ever does consume [bcType]: the firmware enum is
-  /// `0 = NONE, 1 = G1, 2 = G7, 3 = RA4, 4 = GA` (`session_sender.c`).
+  /// The firmware enum is `0 = NONE, 1 = G1, 2 = G7, 3 = RA4, 4 = GA`
+  /// (`session_sender.c`), which differs from the True Ballistic's ids;
+  /// `DragModel.fromPocketProBcType` maps it.
   final double bc;
   final int bcType;
 

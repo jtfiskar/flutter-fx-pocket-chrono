@@ -130,9 +130,16 @@ Worked example: raw `0x02 0x34 0xC7` = 144583 → 63195 Hz → 900.02 m/s →
 
 Newer firmware adds a plain-text characteristic so integrators can get
 downrange velocities without re-fitting the `0x0C` polynomial. It fires right
-after the `0x1624` packet for the same shot.
+after the `0x1624` packet for the same shot (seen on replays).
 
 * Payload is ASCII, format `%05u-%05u-%05u`, 17 characters.
+  Chrono Lite ignores trailing NUL bytes and surrounding whitespace, and
+  requires each field to be exactly five digits (no sign).
+* On a real unit, both a **read** and **notifications** carried the string
+  wrapped in literal double quotes: `"10297-00000-00000"`, 19 bytes. This was
+  observed on device replays; it has not yet been seen on a live shot with a
+  BC fit. Chrono Lite's parser accepts the string with or without one
+  surrounding pair.
 * Fields are velocity at **0 m, 50 m and 100 m**, in **tenths of fps**,
   zero-padded to five digits. Distances are fixed in firmware and do not
   follow the device's display-distance settings.
@@ -245,9 +252,14 @@ Typical exchange:
    The second line only appears on firmware that has the `0x162B`
    characteristic.
 
-The BC and downrange values are parsed and exposed on the client
-(`TrueBallisticShot.bc`, `.dragModel`, `TrueBallisticClient.downrangeStream`)
-but Chrono Lite does not display them. They are there for you to build on.
+Chrono Lite stores the BC, drag model and 50 / 100 m velocities with each
+shot and summarises them in a "Downrange / ballistic" block on the session
+detail page. The 50 / 100 m string carries no shot id, so it is attached to
+the shot that arrived just before it (within 2 s, and only when its 0 m field
+is within 0.5 % or 2 fps, whichever is larger, of that shot's velocity). This
+relies on the shot-then-string order described in §4, observed on device
+replays but not yet on a live shot with a BC fit. On the client they are
+`TrueBallisticShot.bc`, `.dragModel` and `TrueBallisticClient.downrangeStream`.
 
 ### With a generic BLE tool
 
@@ -265,3 +277,62 @@ nRF Connect, LightBlue or similar:
 The parser is pure Dart. `test/true_ballistic_parser_test.dart` builds every
 packet type from bytes and asserts the decoded values, so you can adapt the
 constants there to experiment before touching hardware.
+
+---
+
+## 7. FxChr variant (`…bb75`)
+
+A unit advertising as `FxChr20` uses the same service and shot
+characteristic numbers under a sibling UUID base, with a different shot
+format. Everything in this section was **measured** (an HCI capture of the
+vendor app, FX Connect, talking to one unit), not taken from vendor
+documentation.
+
+| Property | Value |
+|---|---|
+| Advertised name | starts with `FxChr` (case-sensitive) |
+| Advert contents | flags, Device Information (`0x180A`), name. The data service is not advertised. |
+| Data service | `00001623-88ec-688c-644b-3fa706c0bb75` |
+| Pairing | None. The unit rejects bonding; connect without it. |
+| MTU | 23 |
+
+Characteristics, in the data service:
+
+| UUID (short) | Properties | Notes |
+|---|---|---|
+| `0x1624` | read, notify | Shot frames, below. |
+| `0x1625` to `0x162A` | read, write, 1 byte | Settings. The vendor app writes `0x1625`=4, `0x1626`=100, `0x1628`=90, `0x162A`=155 and reads `0x1627` (199) on connect. Meanings unconfirmed; Chrono Lite does not touch them. |
+
+There is no `0x162B`, and `0x1627` is not a 0–100 battery percentage on this
+unit.
+
+### 7.1 Shot frames
+
+Every notification on `0x1624` is **3 bytes**, about every 250 ms, with or
+without a subscription:
+
+- `00 00 00`: idle.
+- Anything else: one shot. A big-endian uint24 proportional to velocity, with
+  no type byte.
+
+```
+v [m/s] = raw × 5.658e-5
+```
+
+The constant comes from seven shots with the vendor app's readout:
+
+| Frame | raw | Vendor app |
+|---|---|---|
+| `33 1d 09` | 3 349 769 | 622 fps |
+| `41 9c 0a` | 4 299 786 | 798 fps |
+| `41 fe 05` | 4 324 869 | 803 fps |
+| `41 3b 0a` | 4 275 978 | 794 fps |
+| `41 fe 0a` | 4 324 874 | 803 fps |
+| `42 c1 0b` | 4 374 795 | 812 fps |
+| `41 fe 0b` | 4 324 875 | 803 fps, 244.7 m/s |
+
+The displayed values bound the constant to [5.6568e-5, 5.6591e-5] m/s per
+count, within 0.03 m/s at 245 m/s. A full-scale uint24 is about 949 m/s.
+
+A truncated `…bb76` packet is also 3 bytes, so pick the parser by the
+characteristic a frame arrived on, not by its length.

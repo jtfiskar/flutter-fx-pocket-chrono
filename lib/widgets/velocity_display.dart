@@ -21,7 +21,7 @@ class VelocityDisplay extends StatelessWidget {
   /// Mean and SD used for the Δ badge color. Pass 0 to disable.
   final double averageFps;
   final double standardDeviationFps;
-  final int velocityFps;
+  final double velocityFps;
 
   /// Whether the user prefers fps over m/s. The Δ badge converts when
   /// false so its number reads in the same unit as the hero value above.

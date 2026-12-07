@@ -8,14 +8,15 @@ import '../theme/app_theme.dart';
 /// bars, then overlays a μ ± σ normal PDF as a filled smooth path. Mean
 /// is marked with a dashed vertical line.
 class Histogram extends StatelessWidget {
-  final List<int> values;
+  final List<double> values;
   final double mean;
   final double sd;
   final int binSize;
   final double height;
 
-  /// User's velocity-unit preference. Bins remain at fps integers (driven
-  /// by the chronograph's reporting resolution); only axis labels convert.
+  /// User's velocity-unit preference. Bins stay [binSize] fps wide,
+  /// starting at the slowest shot (whole fps for the broadcast devices'
+  /// integer readings); only axis labels convert.
   final bool useFps;
 
   const Histogram({
@@ -57,7 +58,7 @@ class Histogram extends StatelessWidget {
 }
 
 class _HistogramPainter extends CustomPainter {
-  final List<int> values;
+  final List<double> values;
   final double mean;
   final double sd;
   final int binSize;
@@ -81,7 +82,7 @@ class _HistogramPainter extends CustomPainter {
     if (values.isEmpty) return;
     final minV = values.reduce(math.min);
     final maxV = values.reduce(math.max);
-    final span = (maxV - minV).clamp(binSize, 9999);
+    final span = (maxV - minV).clamp(binSize.toDouble(), 9999.0);
     final binCount = (span ~/ binSize) + 1;
 
     final counts = List<int>.filled(binCount, 0);
