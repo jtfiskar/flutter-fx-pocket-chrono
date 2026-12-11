@@ -14,8 +14,11 @@ import '../widgets/device_status_bar.dart';
 import '../widgets/pairing_drawer.dart';
 import '../widgets/trend_chart.dart';
 import '../widgets/weight_input.dart';
+import '../widgets/air_card.dart';
+import '../widgets/send_weather_dialog.dart';
 import '../services/broadcast_parser.dart';
 import '../services/pocket_pro_client.dart';
+import '../services/pocket_pro_weather.dart';
 import '../services/true_ballistic_client.dart';
 import '../models/chronograph_device.dart';
 import '../utils/responsive.dart';
@@ -58,6 +61,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final TrueBallisticClient _trueBallisticClient = TrueBallisticClient();
   StreamSubscription? _gattShotSub;
   StreamSubscription<BluetoothConnectionState>? _gattConnectionSub;
+
+  /// The Pocket Pro's air: rebuilds the air card when the unit says what it
+  /// uses, after a send, and when a link comes or goes.
+  StreamSubscription<void>? _airSub;
+
+  /// A SEND WEATHER is in flight.
+  bool _sendingWeather = false;
+
   // Device type per remoteId for adverts we've identified as GATT
   // chronographs, so the selection callback can tell them from
   // broadcast devices without re-running advert parsing.
@@ -87,6 +98,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _startDeviceLossTimer();
     _startScanWatchdog();
+    _airSub = _pocketProClient.airChanges.listen((_) {
+      if (mounted) setState(() {});
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startScan();
     });
@@ -100,6 +114,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _scanWatchdog?.cancel();
     _gattShotSub?.cancel();
     _gattConnectionSub?.cancel();
+    _airSub?.cancel();
     _pocketProClient.dispose();
     _trueBallisticClient.dispose();
     if (Platform.isAndroid || Platform.isIOS) {
@@ -668,6 +683,50 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  /// Whether to show the air card: a Pocket Pro is connected whose
+  /// firmware takes the phone's weather.
+  bool _showAir(AppState appState) =>
+      appState.connectedDevice?.deviceType == ChronographDeviceType.pocketPro &&
+      appState.isConnected &&
+      _pocketProClient.supportsWeatherStation;
+
+  Future<void> _showSendWeatherDialog() async {
+    if (_sendingWeather) return;
+    final appState = context.read<AppState>();
+    final weather = await showDialog<PocketProStationWeather>(
+      context: context,
+      builder: (_) => SendWeatherDialog(
+        metric: appState.airMetric,
+        initial: _pocketProClient.lastSentWeather,
+      ),
+    );
+    if (weather == null || !mounted) return;
+    setState(() => _sendingWeather = true);
+    final PocketProStationWeather? landed;
+    try {
+      landed = await _pocketProClient.sendStationWeather(weather);
+    } finally {
+      if (mounted) setState(() => _sendingWeather = false);
+    }
+    if (!mounted) return;
+    // The card's "Sent" line says what went; only a send that did not all
+    // go is worth interrupting the shooter for.
+    final wanted = weather.commands().length;
+    final went = landed?.commands().length ?? 0;
+    if (went < wanted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            went == 0
+                ? 'The weather did not reach the unit. Try again.'
+                : 'Only part of the weather reached the unit. Try again.',
+          ),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
   void _confirmNewSession(AppState appState) {
     if (!appState.hasActiveSession || appState.shotCount == 0) {
       appState.startNewSession();
@@ -828,6 +887,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       onTap: () => appState.toggleEnergyUnit(),
                       onWeightTap: _showWeightDialog,
                     ),
+
+                    if (_showAir(appState)) ...[
+                      SizedBox(height: blockGap),
+                      AirCard(
+                        inUse: _pocketProClient.weatherInUse,
+                        canSeeInUse: _pocketProClient.supportsWeatherInUse,
+                        tableStale: _pocketProClient.tableStale,
+                        metric: appState.airMetric,
+                        lastSent: _pocketProClient.lastSentWeather,
+                        lastSentAt: _pocketProClient.lastSentWeatherAt,
+                        sending: _sendingWeather,
+                        onToggleUnits: () => appState.toggleAirUnits(),
+                        onSend: _showSendWeatherDialog,
+                      ),
+                    ],
 
                     if (session != null && session.shots.isNotEmpty) ...[
                       SizedBox(height: blockGap),

@@ -4,6 +4,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
+import 'pocket_pro_gatt.dart';
+import 'pocket_pro_link.dart';
+import 'pocket_pro_weather.dart';
+
 /// One velocity reading parsed from a Pocket Pro VRS NOTIFY packet.
 ///
 /// Firmware emits ASCII strings like `"3200.5,1.5,0.013,1"` =
@@ -81,28 +85,26 @@ class PocketProVelocity {
 }
 
 /// Owns the GATT connection to a single FX Pocket Pro chronograph and
-/// re-emits parsed shot data.
+/// re-emits parsed shot data, and on environmentals firmware the air the
+/// unit uses.
 ///
-/// Pocket Pro is connection-oriented (unlike V2/D1 which broadcast).
+/// Pocket Pro is connection-oriented (unlike V2/D1 which broadcast). This
+/// class owns the platform connection; what happens on it (discovery, the
+/// subscriptions, the weather) is a [PocketProLink], one per connection.
 class PocketProClient {
   /// Velocity Radar Service UUID — also advertised so the scanner can
   /// recognize the device before connecting.
-  static final Guid serviceUuid = Guid('5445883a-3cab-42e5-b625-ca4e243f5a2c');
+  static final Guid serviceUuid = Guid(PocketProVrs.serviceUuid);
 
   /// Velocity NOTIFY characteristic — ASCII "fps,angle,bc,bc_type".
-  static final Guid velocityCharUuid = Guid(
-    '5445883a-3cab-42e5-b625-ca4e243f5a2d',
-  );
+  static final Guid velocityCharUuid = Guid(PocketProVrs.velocityCharUuid);
 
-  /// Command WRITE characteristic — TIME, FWU, P:tempC/F.
-  /// Reserved for future use (time-sync, OTA entry).
-  // ignore: unused_field
-  static final Guid commandCharUuid = Guid(
-    '5445883a-3cab-42e5-b625-ca4e243f5a2e',
-  );
+  /// Command WRITE characteristic. Carries the weather the phone sends
+  /// (`WT:` `WH:` `WP:`) and `REDISCOVER`.
+  static final Guid commandCharUuid = Guid(PocketProVrs.commandCharUuid);
 
   BluetoothDevice? _device;
-  StreamSubscription<List<int>>? _velocitySub;
+  PocketProLink? _link;
   StreamSubscription<BluetoothConnectionState>? _connectionSub;
   bool _connecting = false;
 
@@ -110,10 +112,15 @@ class PocketProClient {
       StreamController.broadcast();
   final StreamController<BluetoothConnectionState> _connectionStateController =
       StreamController.broadcast();
+  final StreamController<void> _airController = StreamController.broadcast();
 
   Stream<PocketProVelocity> get velocityStream => _velocityController.stream;
   Stream<BluetoothConnectionState> get connectionStateStream =>
       _connectionStateController.stream;
+
+  /// Fires whenever one of the air getters below may have changed: a new
+  /// record from the unit, a send, a link attached or gone.
+  Stream<void> get airChanges => _airController.stream;
 
   bool get isConnected => _device != null && _device!.isConnected;
 
@@ -122,6 +129,34 @@ class PocketProClient {
   bool get isConnecting => _connecting;
 
   String? get remoteId => _device?.remoteId.str;
+
+  /// Whether the connected unit takes the phone's weather (environmentals
+  /// firmware). See [PocketProLink.supportsWeatherStation].
+  bool get supportsWeatherStation => _link?.supportsWeatherStation ?? false;
+
+  /// Whether this phone sees what the unit uses for the air.
+  bool get supportsWeatherInUse => _link?.supportsWeatherInUse ?? false;
+
+  /// Environmentals firmware whose Environment service this phone cannot
+  /// see. See [PocketProLink.tableStale].
+  bool get tableStale => _link?.tableStale ?? false;
+
+  /// What the unit uses for the air now, or null.
+  PocketProWeatherInUse? get weatherInUse => _link?.weatherInUse;
+
+  /// What the last send on this connection put in the unit, and when.
+  PocketProStationWeather? get lastSentWeather => _link?.lastSent;
+  DateTime? get lastSentWeatherAt => _link?.lastSentAt;
+
+  /// Send [weather] to the unit. What landed, or null when nothing did.
+  /// See [PocketProLink.sendStationWeather].
+  Future<PocketProStationWeather?> sendStationWeather(
+    PocketProStationWeather weather,
+  ) async {
+    final PocketProLink? link = _link;
+    if (link == null) return null;
+    return link.sendStationWeather(weather);
+  }
 
   /// Connect to the given device, discover the VRS service, and
   /// subscribe to velocity notifications. No-op if already connected
@@ -149,7 +184,19 @@ class PocketProClient {
   }
 
   Future<void> _doConnect(BluetoothDevice device) async {
+    // BluetoothDevice.connectionState replays its current value on
+    // subscribe, which is `disconnected` before connect() completes. Only
+    // a drop after `connected` ends the link.
+    var everConnected = false;
     _connectionSub = device.connectionState.listen((state) {
+      if (state == BluetoothConnectionState.connected) {
+        everConnected = true;
+      } else if (state == BluetoothConnectionState.disconnected &&
+          everConnected) {
+        // Gone, so is everything that rode on it: the weather the unit
+        // used, and what this phone last sent it.
+        _dropLink();
+      }
       _connectionStateController.add(state);
     });
 
@@ -179,33 +226,25 @@ class PocketProClient {
             .firstWhere((s) => s == BluetoothConnectionState.connected)
             .timeout(const Duration(seconds: 8));
       }
-      final services = await device.discoverServices();
-      final vrs = services.firstWhere(
-        (s) => s.uuid == serviceUuid,
-        orElse: () => throw StateError(
-          'Pocket Pro VRS service not found on ${device.remoteId.str}',
-        ),
+      late final PocketProLink link;
+      link = PocketProLink(
+        FbpPocketProGatt(device),
+        onVelocityPacket: _onVelocityPacket,
+        onChanged: () {
+          if (identical(_link, link) && !_airController.isClosed) {
+            _airController.add(null);
+          }
+        },
+        onFailed: (_) {
+          // Attaching again after the unit's table changed failed, so no
+          // shots arrive. Drop the platform link and keep listening to it:
+          // the drop reaches the owner like any other, and its reconnect
+          // starts clean.
+          if (identical(_link, link)) unawaited(_disconnectQuietly(device));
+        },
       );
-      final velocityChar = vrs.characteristics.firstWhere(
-        (c) => c.uuid == velocityCharUuid,
-        orElse: () =>
-            throw StateError('Pocket Pro velocity characteristic not found'),
-      );
-
-      // Install the listener BEFORE enabling notifications — a shot
-      // arriving right after the CCCD write would otherwise be lost
-      // (onValueReceived doesn't replay missed values). If the enable
-      // fails, the enclosing catch tears the subscription down via
-      // disconnect().
-      _velocitySub = velocityChar.onValueReceived.listen((bytes) {
-        final velocity = PocketProVelocity.tryParse(bytes);
-        if (velocity != null) {
-          _velocityController.add(velocity);
-        } else {
-          debugPrint('PocketProClient: malformed VRS payload: $bytes');
-        }
-      });
-      await velocityChar.setNotifyValue(true);
+      _link = link;
+      await link.start();
     } catch (e) {
       debugPrint(
         'PocketProClient: post-connect setup failed, '
@@ -216,7 +255,32 @@ class PocketProClient {
     }
   }
 
-  /// Tear down the velocity subscription and disconnect the GATT link.
+  void _onVelocityPacket(List<int> bytes) {
+    final velocity = PocketProVelocity.tryParse(bytes);
+    if (velocity != null) {
+      _velocityController.add(velocity);
+    } else {
+      debugPrint('PocketProClient: malformed VRS payload: $bytes');
+    }
+  }
+
+  void _dropLink() {
+    final link = _link;
+    if (link == null) return;
+    _link = null;
+    link.close();
+    if (!_airController.isClosed) _airController.add(null);
+  }
+
+  static Future<void> _disconnectQuietly(BluetoothDevice device) async {
+    try {
+      await device.disconnect();
+    } catch (e) {
+      debugPrint('PocketProClient: disconnect error (ignored): $e');
+    }
+  }
+
+  /// Tear down the link and disconnect the GATT connection.
   /// Safe to call repeatedly; safe to call when not connected.
   Future<void> disconnect() async {
     // Snapshot _connecting before clearing — if the user disconnects
@@ -225,8 +289,7 @@ class PocketProClient {
     // connect for up to its 35 s timeout.
     final wasConnecting = _connecting;
     _connecting = false;
-    await _velocitySub?.cancel();
-    _velocitySub = null;
+    _dropLink();
     await _connectionSub?.cancel();
     _connectionSub = null;
     final device = _device;
@@ -245,5 +308,6 @@ class PocketProClient {
     await disconnect();
     await _velocityController.close();
     await _connectionStateController.close();
+    await _airController.close();
   }
 }

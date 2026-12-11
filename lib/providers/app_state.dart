@@ -86,6 +86,10 @@ class AppState extends ChangeNotifier {
   /// Use ft-lbs for energy display (false = Joules)
   bool _useFtLbs = true;
 
+  /// Show the air in °C and hPa (false = °F and inHg). Metric by default:
+  /// it is what the Pocket Pro itself works in.
+  bool _airMetric = true;
+
   // ============================================================
   // Persistence Keys
   // ============================================================
@@ -93,6 +97,7 @@ class AppState extends ChangeNotifier {
   static const String _bulletWeightKey = 'bullet_weight_grains';
   static const String _useFpsKey = 'use_fps';
   static const String _useFtLbsKey = 'use_ftlbs';
+  static const String _airMetricKey = 'air_metric';
   static const String _currentSessionIdKey = 'current_session_id';
   static const String _lastConnectedDeviceIdKey = 'last_connected_device_id';
 
@@ -174,6 +179,7 @@ class AppState extends ChangeNotifier {
   double get bulletWeightGrams => _bulletWeightGrains * 0.0648;
   bool get useFps => _useFps;
   bool get useFtLbs => _useFtLbs;
+  bool get airMetric => _airMetric;
 
   // ============================================================
   // Initialization
@@ -194,6 +200,7 @@ class AppState extends ChangeNotifier {
     _bulletWeightGrains = prefs.getDouble(_bulletWeightKey) ?? 18.0;
     _useFps = prefs.getBool(_useFpsKey) ?? true;
     _useFtLbs = prefs.getBool(_useFtLbsKey) ?? true;
+    _airMetric = prefs.getBool(_airMetricKey) ?? true;
     _lastConnectedDeviceId = prefs.getString(_lastConnectedDeviceIdKey);
 
     // Try to restore current session if app was closed mid-session
@@ -738,6 +745,15 @@ class AppState extends ChangeNotifier {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_useFtLbsKey, _useFtLbs);
+  }
+
+  /// Toggle air units (°C and hPa / °F and inHg).
+  Future<void> toggleAirUnits() async {
+    _airMetric = !_airMetric;
+    notifyListeners();
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_airMetricKey, _airMetric);
   }
 
   // ============================================================
