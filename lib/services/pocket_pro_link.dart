@@ -131,8 +131,11 @@ class PocketProLink {
   Timer? _inUsePollTimer;
   bool _inUsePolling = false;
 
-  /// A read was asked for while one was out, which may have been answered
-  /// before a send landed: once it ends, read again.
+  /// A read after a send was asked for while another read was out, which
+  /// may have been answered before the send landed: once it ends, read
+  /// again. Never set by the periodic read, which skips a tick instead: a
+  /// unit whose reads time out would otherwise have one pending for good,
+  /// holding every other operation behind it.
   bool _inUsePollAgain = false;
 
   /// Bumped whenever what the link knew of the unit's air is dropped: a
@@ -437,7 +440,7 @@ class PocketProLink {
       if (_closed || !_inUsePolled) return;
       _inUsePollTimer = Timer.periodic(
         _inUsePoll,
-        (_) => unawaited(_pollWeatherInUse()),
+        (_) => unawaited(_pollWeatherInUse(followUp: false)),
       );
     }
   }
@@ -493,10 +496,11 @@ class PocketProLink {
     _inUseQuietTimer = null;
   }
 
-  Future<void> _pollWeatherInUse() async {
-    // One at a time: a slow read is not queued behind by the next tick.
+  /// Read the record. [followUp]: if a read is already out, read again
+  /// once it ends, because this one wants a sample newer than that read.
+  Future<void> _pollWeatherInUse({bool followUp = true}) async {
     if (_inUsePolling) {
-      _inUsePollAgain = true;
+      if (followUp) _inUsePollAgain = true;
       return;
     }
     _inUsePolling = true;

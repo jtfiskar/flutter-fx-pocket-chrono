@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../services/pocket_pro_weather.dart';
 import '../theme/app_theme.dart';
@@ -27,7 +26,12 @@ class _SendWeatherDialogState extends State<SendWeatherDialog> {
   late final TextEditingController _humidity;
   late final TextEditingController _pressure;
 
-  /// The text each field started with, from [SendWeatherDialog.initial].
+  /// [SendWeatherDialog.initial] as the dialog opened. **Kept here, not
+  /// read from the widget again**: the route's builder runs again on a
+  /// rebuild, and by then the link that knew what was sent may be gone.
+  late final PocketProStationWeather? _start;
+
+  /// The text each field started with, from [_start].
   /// **A field left as it was sends the value it was filled from**, not
   /// its rounded text read back: 500 hPa shows as 14.76 inHg, which is
   /// below 500 hPa again, and 1003.25 hPa shows as 1003.3.
@@ -40,7 +44,7 @@ class _SendWeatherDialogState extends State<SendWeatherDialog> {
   @override
   void initState() {
     super.initState();
-    final w = widget.initial;
+    final w = _start = widget.initial;
     _temperatureStart =
         w?.temperatureC == null ? '' : _fmt.temperature(w!.temperatureC!);
     _humidityStart =
@@ -61,13 +65,17 @@ class _SendWeatherDialogState extends State<SendWeatherDialog> {
     super.dispose();
   }
 
-  /// A typed number. Accepts a decimal comma, as many keyboards give one.
-  static double? _number(String text) =>
-      double.tryParse(text.trim().replaceAll(',', '.'));
+  /// A typed or pasted number, or null. Takes a decimal comma, as many
+  /// keyboards give one, and a typographic minus (U+2212), as text copied
+  /// from a weather page often has. Anything else that is not a number
+  /// stays null, and the field says so: nothing is dropped from what was
+  /// entered to make a number of it.
+  static double? _number(String text) => double.tryParse(
+      text.trim().replaceAll(',', '.').replaceAll('\u2212', '-'));
 
   double? get _temperatureC {
     if (_temperatureStart.isNotEmpty && _temperature.text == _temperatureStart) {
-      return widget.initial!.temperatureC;
+      return _start!.temperatureC;
     }
     final v = _number(_temperature.text);
     if (v == null) return null;
@@ -76,14 +84,14 @@ class _SendWeatherDialogState extends State<SendWeatherDialog> {
 
   double? get _humidityPercent {
     if (_humidityStart.isNotEmpty && _humidity.text == _humidityStart) {
-      return widget.initial!.humidityPercent;
+      return _start!.humidityPercent;
     }
     return _number(_humidity.text);
   }
 
   double? get _pressureHpa {
     if (_pressureStart.isNotEmpty && _pressure.text == _pressureStart) {
-      return widget.initial!.stationPressureHpa;
+      return _start!.stationPressureHpa;
     }
     final v = _number(_pressure.text);
     if (v == null) return null;
@@ -239,15 +247,11 @@ class _SendWeatherDialogState extends State<SendWeatherDialog> {
         decimal: true,
         signed: signed,
       ),
-      // Characters, not a whole-text pattern: a pattern that has to match
-      // the whole text rejects an edit by emptying the field, and an empty
-      // field is a value quietly not sent. A stray character is kept in
-      // sight instead, and the field says it is not a number.
-      inputFormatters: [
-        FilteringTextInputFormatter.allow(
-          signed ? RegExp(r'[\d.,\-]') : RegExp(r'[\d.,]'),
-        ),
-      ],
+      // **No input filter.** One that rejects a whole edit empties the
+      // field, and an empty field is a value quietly not sent; one that
+      // drops characters turns a pasted -10 % into 10 %. The keyboard keeps
+      // typing to numbers; whatever arrives otherwise stays in sight, and
+      // the field says what is wrong with it.
       style: const TextStyle(
         fontFamily: AppFonts.mono,
         fontSize: 16,
