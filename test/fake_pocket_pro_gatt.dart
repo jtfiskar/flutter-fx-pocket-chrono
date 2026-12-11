@@ -88,13 +88,16 @@ class FakePocketProGatt implements PocketProGatt {
   final Map<String, List<int>> readValues = <String, List<int>>{};
   final List<String> reads = <String>[];
 
-  /// Characteristics whose read waits on a gate.
+  /// Characteristics whose next read waits on a gate. Used once.
   final Map<String, Completer<void>> readGates = <String, Completer<void>>{};
 
   final List<List<int>> writes = <List<int>>[];
 
   /// The 0-based index of the write that fails, or null for none.
   int? failWriteAt;
+
+  /// Called after each write lands.
+  void Function(List<int> value)? onWrite;
 
   final StreamController<void> resets = StreamController<void>.broadcast();
 
@@ -152,9 +155,11 @@ class FakePocketProGatt implements PocketProGatt {
   @override
   Future<List<int>> read(String service, String characteristic) async {
     reads.add(characteristic);
-    final gate = readGates[characteristic];
-    if (gate != null) await gate.future;
+    // The unit answers with what it had when the read went out, however
+    // long the answer takes to come back.
     final v = readValues[characteristic];
+    final gate = readGates.remove(characteristic);
+    if (gate != null) await gate.future;
     if (v == null) throw StateError('read refused');
     return List<int>.of(v);
   }
@@ -170,6 +175,7 @@ class FakePocketProGatt implements PocketProGatt {
     }
     if (failWriteAt == writes.length) throw StateError('write refused');
     writes.add(List<int>.of(value));
+    onWrite?.call(value);
   }
 
   @override

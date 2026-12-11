@@ -199,6 +199,62 @@ void main() {
       expect(link.weatherInUse, isNull);
     });
 
+    test('a refused subscribe is read every so often, so a booting unit '
+        'fills in', () async {
+      gatt.refuseSubscribe.add(inUse);
+      gatt.readValues[inUse] = <int>[]; // still on its boot screen
+      link = PocketProLink(
+        gatt,
+        onVelocityPacket: shots.add,
+        inUseQuiet: quiet,
+        afterSend: Duration.zero,
+        inUsePoll: quiet,
+      );
+      await link.start();
+      expect(link.weatherInUse, isNull);
+
+      gatt.readValues[inUse] = inUseRecord();
+      await Future<void>.delayed(quiet * 4);
+      expect(link.weatherInUse, isNotNull);
+
+      link.close();
+      final reads = gatt.reads.length;
+      await Future<void>.delayed(quiet * 4);
+      expect(gatt.reads.length, reads, reason: 'no reads after close');
+    });
+
+    test('a read answered for the old table is not applied after a change',
+        () async {
+      gatt.refuseSubscribe.add(inUse);
+      gatt.readValues[inUse] = inUseRecord(tenthsC: 100);
+      final seen = <double?>[];
+      link = PocketProLink(
+        gatt,
+        onVelocityPacket: shots.add,
+        onChanged: () => seen.add(link.weatherInUse?.temperatureC),
+        inUseQuiet: quiet,
+        afterSend: Duration.zero,
+      );
+      await link.start();
+
+      // The read after a send is out when the table changes.
+      final gate = gatt.readGates[inUse] = Completer<void>();
+      final sending =
+          link.sendStationWeather(const PocketProStationWeather(temperatureC: 5));
+      await settle();
+      seen.clear();
+      gatt.readValues[inUse] = inUseRecord(tenthsC: 50);
+      gatt.resets.add(null);
+      await settle();
+      gate.complete();
+      await sending;
+      await settle();
+
+      expect(seen, isNot(contains(closeTo(10.0, 1e-9))),
+          reason: "the old table's answer came back after the change");
+      expect(link.weatherInUse!.temperatureC, closeTo(5.0, 1e-9));
+    });
+
     test('a refused subscribe is read instead, and again after a send',
         () async {
       gatt.refuseSubscribe.add(inUse);
@@ -233,7 +289,9 @@ void main() {
       ));
 
       expect(gatt.writtenText, <String>['WT:21.4', 'WH:56.0', 'WP:1003.25']);
-      expect(sent!.stationPressureHpa, 1003.254);
+      // As they went on the wire, so the card says what the unit got.
+      expect(sent!.temperatureC, 21.4);
+      expect(sent.stationPressureHpa, 1003.25);
       expect(link.lastSent, same(sent));
       expect(link.lastSentAt, isNotNull);
     });
@@ -271,6 +329,21 @@ void main() {
         isNull,
         reason: 'out of range: nothing to send',
       );
+    });
+
+    test('what landed is still reported when the link goes mid-send',
+        () async {
+      link = makeLink();
+      await link.start();
+      gatt.onWrite = (_) => link.close();
+      final sent = await link.sendStationWeather(const PocketProStationWeather(
+        temperatureC: 12,
+        humidityPercent: 40,
+      ));
+
+      expect(gatt.writtenText, <String>['WT:12.0']);
+      expect(sent!.temperatureC, 12);
+      expect(sent.humidityPercent, isNull);
     });
 
     test('nothing is sent once closed', () async {
@@ -391,11 +464,12 @@ void main() {
         ..readValues[settings] = settingsSnapshot(air: false)
         ..readGates[settings] = Completer<void>();
       link = makeLink();
+      final gate = gatt.readGates[settings]!;
       final started = link.start();
       await settle();
       expect(gatt.live(velocity), hasLength(1));
       gatt.resets.add(null);
-      gatt.readGates.remove(settings)!.complete();
+      gate.complete();
       await started;
       await settle();
 
@@ -443,15 +517,26 @@ void main() {
       expect(gatt.discovers, 2);
     });
 
-    test('at most three changes per connection', () async {
+    test('one change past the cap: the link gives up, it does not linger',
+        () async {
       link = makeLink();
       await link.start();
-      for (var i = 0; i < 5; i++) {
+      for (var i = 0; i < PocketProLink.maxTableChanges; i++) {
         gatt.resets.add(null);
         await settle();
       }
       expect(gatt.discovers, 1 + PocketProLink.maxTableChanges);
       expect(link.isLive, isTrue);
+      expect(failures, isEmpty);
+
+      // The platform has thrown this table away: nothing would arrive on
+      // it any more.
+      gatt.resets.add(null);
+      await settle();
+      expect(gatt.discovers, 1 + PocketProLink.maxTableChanges);
+      expect(failures, hasLength(1));
+      expect(link.isLive, isFalse);
+      expect(gatt.live(velocity), isEmpty);
     });
 
     test('attaching again failing is reported, not thrown', () async {

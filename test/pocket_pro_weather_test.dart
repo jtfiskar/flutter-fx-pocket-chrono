@@ -175,6 +175,17 @@ void main() {
       );
     });
 
+    test('what went is reported as it went on the wire', () {
+      final w = const PocketProStationWeather(
+        temperatureC: 21.44,
+        humidityPercent: 56.06,
+        stationPressureHpa: 1003.254,
+      ).leading(3);
+      expect(w.temperatureC, 21.4);
+      expect(w.humidityPercent, 56.1);
+      expect(w.stationPressureHpa, 1003.25);
+    });
+
     test('what a send refused partway left in the unit', () {
       const w = PocketProStationWeather(
         temperatureC: 12,
