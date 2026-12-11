@@ -433,6 +433,18 @@ class _PairingDrawerState extends State<PairingDrawer> {
   /// 3-second window the live screen uses to decide a device is "lost".
   static const _scanResultFreshness = Duration(seconds: 5);
 
+  /// The device in the card above, as far as the lists are concerned:
+  /// left out of Nearby, and ACTIVE in Saved. **Not a GATT chronograph
+  /// whose link is down**: that one is offered to CONNECT again by hand,
+  /// rather than leaving the shooter to wait for the app to try (which,
+  /// after the link failed, it holds off for a while).
+  String? get _liveConnectedId {
+    final d = widget.connectedDevice;
+    if (d == null) return null;
+    if (!d.deviceType.isBroadcast && widget.isDeviceLost) return null;
+    return d.remoteId;
+  }
+
   /// Pocket Pro advertises the VRS service UUID (or its local name)
   /// instead of Nordic manufacturer data — recognize it directly from
   /// the advert so the list can render it without a broadcast payload.
@@ -463,7 +475,7 @@ class _PairingDrawerState extends State<PairingDrawer> {
     // or a Pocket Pro VRS advert), drop the currently connected device
     // (already shown in the card above), and drop stale entries whose
     // last advertisement is too old to trust.
-    final connectedId = widget.connectedDevice?.remoteId;
+    final connectedId = _liveConnectedId;
     final now = DateTime.now();
     final filtered = widget.scanResults.where((r) {
       final data = r.advertisementData.manufacturerData[0x0059];
@@ -547,7 +559,7 @@ class _PairingDrawerState extends State<PairingDrawer> {
             now.difference(s.timeStamp) <= _scanResultFreshness)
         .toList();
     final inRange = hit.isNotEmpty;
-    final isActive = widget.savedDeviceId == widget.connectedDevice?.remoteId;
+    final isActive = widget.savedDeviceId == _liveConnectedId;
     final name = inRange
         ? (_isTrueBallistic(hit.first)
             ? 'FX True Ballistic'
