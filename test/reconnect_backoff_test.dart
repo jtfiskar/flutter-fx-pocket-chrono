@@ -2,20 +2,20 @@ import 'package:chrono_lite/services/reconnect_backoff.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  late DateTime now;
+  late Duration clock;
   late ReconnectBackoff backoff;
 
   setUp(() {
-    now = DateTime(2026, 12, 11, 12);
-    backoff = ReconnectBackoff(now: () => now);
+    clock = Duration.zero;
+    backoff = ReconnectBackoff(elapsed: () => clock);
   });
 
   /// How long after a failure [id] may be connected to again by itself.
-  Duration waitAfterFailure(String id, {Duration liveFor = Duration.zero}) {
-    backoff.failed(id, liveFor: liveFor);
+  Duration waitAfterFailure(String id) {
+    backoff.failed(id);
     var waited = Duration.zero;
     while (!backoff.mayConnect(id)) {
-      now = now.add(const Duration(seconds: 1));
+      clock += const Duration(seconds: 1);
       waited += const Duration(seconds: 1);
     }
     return waited;
@@ -33,18 +33,24 @@ void main() {
   });
 
   test('another device is not held back', () {
-    backoff.failed('A', liveFor: Duration.zero);
+    backoff.failed('A');
     expect(backoff.mayConnect('A'), isFalse);
     expect(backoff.mayConnect('B'), isTrue);
   });
 
-  test('a link that had been working starts the count again', () {
+  test('a link that stayed up ends the run, however it ends after', () {
     waitAfterFailure('A');
     waitAfterFailure('A');
-    expect(
-      waitAfterFailure('A', liveFor: ReconnectBackoff.healthy).inSeconds,
-      10,
-    );
+    backoff.recovered('A');
+    expect(backoff.mayConnect('A'), isTrue);
+    expect(waitAfterFailure('A').inSeconds, 10);
+  });
+
+  test("one device's link staying up does not end another's run", () {
+    waitAfterFailure('A');
+    backoff.failed('A');
+    backoff.recovered('B');
+    expect(backoff.mayConnect('A'), isFalse);
   });
 
   test('a failure on another device starts its own count', () {
@@ -55,7 +61,7 @@ void main() {
 
   test('picked by hand: no wait, and the count starts again', () {
     waitAfterFailure('A');
-    backoff.failed('A', liveFor: Duration.zero);
+    backoff.failed('A');
     expect(backoff.mayConnect('A'), isFalse);
     backoff.clear();
     expect(backoff.mayConnect('A'), isTrue);
@@ -64,9 +70,16 @@ void main() {
 
   test('a long run of failures does not overflow the wait', () {
     for (var i = 0; i < 100; i++) {
-      backoff.failed('A', liveFor: Duration.zero);
+      backoff.failed('A');
     }
-    now = now.add(ReconnectBackoff.longest);
+    clock += ReconnectBackoff.longest;
     expect(backoff.mayConnect('A'), isTrue);
+  });
+
+  test('by default, on a clock of its own', () {
+    final real = ReconnectBackoff();
+    real.failed('A');
+    expect(real.mayConnect('A'), isFalse);
+    expect(real.mayConnect('B'), isTrue);
   });
 }

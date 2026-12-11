@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chrono_lite/services/pocket_pro_link.dart';
 import 'package:chrono_lite/services/pocket_pro_weather.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_pocket_pro_gatt.dart';
@@ -223,29 +224,40 @@ void main() {
       expect(gatt.reads.length, reads, reason: 'no reads after close');
     });
 
-    test('a periodic read never queues behind one still out', () async {
-      gatt.refuseSubscribe.add(inUse);
-      gatt.readValues[inUse] = inUseRecord();
-      link = PocketProLink(
-        gatt,
-        onVelocityPacket: shots.add,
-        inUseQuiet: quiet,
-        afterSend: Duration.zero,
-        inUsePoll: const Duration(milliseconds: 50),
-      );
-      await link.start();
-      final gate = gatt.readGates[inUse] = Completer<void>();
-      final before = gatt.reads.length;
+    test('a periodic read never queues behind one still out', () {
+      // On fake time: what happens between ticks must not depend on how
+      // loaded the machine running the test is.
+      fakeAsync((async) {
+        gatt.refuseSubscribe.add(inUse);
+        gatt.readValues[inUse] = inUseRecord();
+        link = PocketProLink(
+          gatt,
+          onVelocityPacket: shots.add,
+          inUseQuiet: quiet,
+          afterSend: Duration.zero,
+          inUsePoll: const Duration(seconds: 10),
+        );
+        unawaited(link.start());
+        async.flushMicrotasks();
+        expect(link.isLive, isTrue);
+        final gate = gatt.readGates[inUse] = Completer<void>();
+        final before = gatt.reads.length;
 
-      // Ticks at 50 ms (its read hangs, as one that times out does), then
-      // 100 and 150 ms while it is still out.
-      await Future<void>.delayed(const Duration(milliseconds: 170));
-      expect(gatt.reads.length, before + 1, reason: 'one out, ticks skipped');
-      // It ends, well before the next tick at 200 ms.
-      gate.complete();
-      await settle();
-      expect(gatt.reads.length, before + 1,
-          reason: 'no read queued by the skipped ticks');
+        // The tick at 10 s reads, and the read hangs, as one that times
+        // out does; the ticks at 20 and 30 s come while it is out.
+        async.elapse(const Duration(seconds: 30));
+        expect(gatt.reads.length, before + 1,
+            reason: 'one out, ticks skipped');
+
+        // It ends between ticks: nothing is read until the next one.
+        gate.complete();
+        async.flushMicrotasks();
+        expect(gatt.reads.length, before + 1,
+            reason: 'no read queued by the skipped ticks');
+        async.elapse(const Duration(seconds: 10));
+        expect(gatt.reads.length, before + 2, reason: 'reading as ever');
+        link.close();
+      });
     });
 
     test('a read answered for the old table is not applied after a change',

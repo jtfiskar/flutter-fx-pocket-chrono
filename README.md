@@ -174,6 +174,7 @@ lib/
 │   ├── pocket_pro_link.dart      # One Pocket Pro connection: shots, the air, REDISCOVER
 │   ├── pocket_pro_gatt.dart      # The GATT calls the link makes (flutter_blue_plus)
 │   ├── pocket_pro_weather.dart   # Pocket Pro environmentals protocol (pure Dart)
+│   ├── reconnect_backoff.dart    # Pause before reconnecting to a link that keeps failing
 │   ├── true_ballistic_client.dart # True Ballistic connection + packet parsing
 │   └── session_storage.dart      # JSON persistence
 ├── theme/
@@ -440,6 +441,8 @@ flutter test --coverage
 | `pocket_pro_weather_test.dart` | Pocket Pro environmentals protocol |
 | `pocket_pro_link_test.dart` | Pocket Pro connection: the air, sending, stale tables, Service Changed |
 | `air_card_test.dart` | Air card and send-weather dialog |
+| `reconnect_backoff_test.dart` | Pause before reconnecting to a failing link |
+| `pairing_drawer_test.dart` | Reconnecting by hand to a link that is down |
 | `true_ballistic_parser_test.dart` | True Ballistic packets |
 
 ### Manual Testing Checklist

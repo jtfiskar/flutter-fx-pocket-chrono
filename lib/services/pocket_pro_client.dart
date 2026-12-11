@@ -109,10 +109,11 @@ class PocketProClient {
   StreamSubscription<BluetoothConnectionState>? _connectionSub;
   bool _connecting = false;
 
-  /// When the current link went live, to tell a link that fails at once
-  /// from one that had been working.
-  DateTime? _liveSince;
   final ReconnectBackoff _backoff = ReconnectBackoff();
+
+  /// Runs while the current link is up, and ends its device's run of
+  /// failures once it has been up for [ReconnectBackoff.healthy].
+  Timer? _healthyTimer;
 
   final StreamController<PocketProVelocity> _velocityController =
       StreamController.broadcast();
@@ -255,20 +256,35 @@ class PocketProClient {
           // other, and its reconnect starts clean, once the backoff says
           // so.
           if (!identical(_link, link)) return;
-          final since = _liveSince;
-          _backoff.failed(
-            device.remoteId.str,
-            liveFor: since == null
-                ? Duration.zero
-                : DateTime.now().difference(since),
-          );
+          _healthyTimer?.cancel();
+          _healthyTimer = null;
+          _backoff.failed(device.remoteId.str);
           unawaited(_disconnectQuietly(device));
         },
       );
       _link = link;
-      _liveSince = null;
-      await link.start();
-      if (identical(_link, link)) _liveSince = DateTime.now();
+      try {
+        await link.start();
+      } on StateError {
+        // Not a Pocket Pro: the owner forgets the device rather than
+        // trying it again, so there is nothing to wait for.
+        rethrow;
+      } catch (_) {
+        // Connected, then could not attach. Counted like a link that
+        // failed: a unit that does this every time must not be connected
+        // to at every advertisement. Not when this attempt was called off
+        // (no longer the link), nor when the link already said so itself.
+        if (identical(_link, link) && !link.isClosed) {
+          _backoff.failed(device.remoteId.str);
+        }
+        rethrow;
+      }
+      if (identical(_link, link) && !link.isClosed) {
+        final String id = device.remoteId.str;
+        _healthyTimer?.cancel();
+        _healthyTimer =
+            Timer(ReconnectBackoff.healthy, () => _backoff.recovered(id));
+      }
     } catch (e) {
       debugPrint(
         'PocketProClient: post-connect setup failed, '
@@ -289,6 +305,9 @@ class PocketProClient {
   }
 
   void _dropLink() {
+    // Down before it had been up a minute: not over yet.
+    _healthyTimer?.cancel();
+    _healthyTimer = null;
     final link = _link;
     if (link == null) return;
     _link = null;

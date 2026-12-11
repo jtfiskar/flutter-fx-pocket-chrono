@@ -178,6 +178,9 @@ class PocketProLink {
   PocketProStationWeather? get lastSent => _lastSent;
   DateTime? get lastSentAt => _lastSentAt;
 
+  /// Closed: by [close], or by a failure reported to [onFailed].
+  bool get isClosed => _closed;
+
   /// Attach for the first time. Throws [StateError] for a device that is
   /// not a Pocket Pro (no VRS service, or no velocity characteristic), and
   /// whatever the platform threw for anything else.

@@ -240,7 +240,10 @@ any Service Changed like a link that dropped and came back: let go of every
 subscription, discover, subscribe again. Cap how many you act on per
 connection, so a misbehaving peer can't keep the radio busy. Past the cap,
 drop the connection rather than stay on a table the phone has thrown away:
-Chrono Lite acts on three, then disconnects and reconnects clean.
+Chrono Lite acts on three, then disconnects and reconnects clean, after
+a pause that doubles each time it happens again (10 s up to five minutes),
+so a unit that does this on every connection can't keep the radio
+connecting either.
 
 ## 6. Trying it
 
