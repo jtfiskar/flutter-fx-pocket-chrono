@@ -199,6 +199,23 @@ class PocketProClient {
   }
 
   Future<void> _doConnect(BluetoothDevice device) async {
+    final String id = device.remoteId.str;
+    // This connection's failure, counted toward the reconnect pause
+    // once. Not when the attempt was called off: [disconnect] lets go of
+    // [_device] before anything else, which is how a setup still under
+    // way tells being called off from the unit dropping the connection.
+    var counted = false;
+    void countFailure() {
+      if (counted || !identical(_device, device)) return;
+      counted = true;
+      _healthyTimer?.cancel();
+      _healthyTimer = null;
+      _backoff.failed(id);
+    }
+
+    // Set up: the link is live. A drop before then is a failed setup.
+    var setUp = false;
+
     // BluetoothDevice.connectionState replays its current value on
     // subscribe, which is `disconnected` before connect() completes. Only
     // a drop after `connected` ends the link.
@@ -208,6 +225,10 @@ class PocketProClient {
         everConnected = true;
       } else if (state == BluetoothConnectionState.disconnected &&
           everConnected) {
+        // Dropped before it was set up, wherever setup had got to (on
+        // Android that can be inside device.connect() itself, which asks
+        // for a larger MTU once connected): counted as a failed setup.
+        if (!setUp) countFailure();
         // Gone, so is everything that rode on it: the weather the unit
         // used, and what this phone last sent it.
         _dropLink();
@@ -241,20 +262,6 @@ class PocketProClient {
             .firstWhere((s) => s == BluetoothConnectionState.connected)
             .timeout(const Duration(seconds: 8));
       }
-      final String id = device.remoteId.str;
-      // This connection's failure, counted toward the reconnect pause
-      // once. Not when the attempt was called off: [disconnect] lets go of
-      // [_device] before anything else, which is how a setup still under
-      // way tells being called off from the unit dropping the connection.
-      var counted = false;
-      void countFailure() {
-        if (counted || !identical(_device, device)) return;
-        counted = true;
-        _healthyTimer?.cancel();
-        _healthyTimer = null;
-        _backoff.failed(id);
-      }
-
       late final PocketProLink link;
       link = PocketProLink(
         FbpPocketProGatt(device),
@@ -295,6 +302,7 @@ class PocketProClient {
         // other), or the link failed and has said so.
         countFailure();
       } else if (identical(_link, link)) {
+        setUp = true;
         _healthyTimer?.cancel();
         _healthyTimer =
             Timer(ReconnectBackoff.healthy, () => _backoff.recovered(id));
@@ -347,12 +355,15 @@ class PocketProClient {
     final wasConnecting = _connecting;
     _connecting = false;
     // Before anything that waits: a setup still under way reads this as
-    // called off, not failed (see _doConnect).
+    // called off, not failed (see _doConnect), and a connect made while
+    // this waits installs its own handles, which are not this one's to
+    // clear.
     final device = _device;
     _device = null;
-    _dropLink();
-    await _connectionSub?.cancel();
+    final connectionSub = _connectionSub;
     _connectionSub = null;
+    _dropLink();
+    await connectionSub?.cancel();
     if (device != null) {
       try {
         await device.disconnect(queue: !wasConnecting);
