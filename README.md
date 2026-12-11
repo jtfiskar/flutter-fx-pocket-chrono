@@ -66,6 +66,7 @@ This is a template — you have to add a few things before publishing your own b
 | **Session Statistics** | AVG, ES (extreme spread), SD (standard deviation) |
 | **Shot History** | Scrollable list with timestamps, auto-saved |
 | **Device Support** | FX Pocket V2, D1 and Pro chronographs, plus the FX True Ballistic |
+| **Air (Pocket Pro)** | The temperature, humidity and pressure the unit uses for its BC, and where each came from; send it the weather from the phone (firmware 1.10.149+) |
 | **Battery & Signal** | Real-time device status in header |
 | **Offline Persistence** | Sessions saved locally, viewable in History |
 
@@ -169,6 +170,11 @@ lib/
 ├── services/
 │   ├── broadcast_parser.dart     # BLE packet parsing
 │   ├── energy_calculator.dart    # ft-lbs / Joules formulas
+│   ├── pocket_pro_client.dart    # Pocket Pro connection + velocity parsing
+│   ├── pocket_pro_link.dart      # One Pocket Pro connection: shots, the air, REDISCOVER
+│   ├── pocket_pro_gatt.dart      # The GATT calls the link makes (flutter_blue_plus)
+│   ├── pocket_pro_weather.dart   # Pocket Pro environmentals protocol (pure Dart)
+│   ├── true_ballistic_client.dart # True Ballistic connection + packet parsing
 │   └── session_storage.dart      # JSON persistence
 ├── theme/
 │   └── app_theme.dart            # Dark theme, colors, typography
@@ -178,6 +184,8 @@ lib/
 │   ├── responsive.dart           # Screen size utilities
 │   └── unit_converters.dart      # FPS↔m/s, grains↔grams
 └── widgets/
+    ├── air_card.dart             # Pocket Pro: the air in use
+    ├── send_weather_dialog.dart  # Pocket Pro: the weather to send
     ├── device_status_bar.dart    # Connection status header
     ├── energy_display.dart       # Energy value + weight icon
     ├── shot_list.dart            # Scrollable shot history
@@ -309,6 +317,14 @@ Device is considered lost after 3 seconds without broadcasts:
 bool get isLost => DateTime.now().difference(lastSeen).inSeconds > 3;
 ```
 
+### Pocket Pro (GATT)
+
+The Pocket Pro is a connected device: the app connects, subscribes to its velocity characteristic, and gets one ASCII notification per shot.
+
+On firmware 1.10.149 and later (the environmentals firmware), the unit also reports the temperature, humidity and pressure it uses for its BC, and where each came from: its own sensor (the temperature is then an estimate, since the sensor sits in a case that warms), the phone, or a value typed into the unit. The app shows that on the **AIR IN USE** card and can send the unit the weather (air temperature, humidity, station pressure). A phone that cached the unit's Bluetooth layout under older firmware is handled too: the app asks the unit once to announce its new layout.
+
+The velocity packet, the Environment service, the weather commands and the stale-table handling are in [docs/POCKET_PRO_PROTOCOL.md](docs/POCKET_PRO_PROTOCOL.md).
+
 ### True Ballistic Chronograph (GATT)
 
 The FX True Ballistic Chronograph is a connected device rather than a broadcaster. The app connects, subscribes to its shot characteristic, and decodes the on-device BC fit, drag model, and the optional 0 / 50 / 100 m downrange string. Only the muzzle velocity is shown; the rest is parsed and exposed for anyone who wants to build on it.
@@ -419,6 +435,12 @@ flutter test --coverage
 | `device_loss_test.dart` | Connection loss detection |
 | `session_storage_test.dart` | Persistence |
 | `shot_recording_test.dart` | Shot detection logic |
+| `gatt_shot_recording_test.dart` | GATT (Pocket Pro / True Ballistic) shot pipeline |
+| `pocket_pro_parser_test.dart` | Pocket Pro velocity packets |
+| `pocket_pro_weather_test.dart` | Pocket Pro environmentals protocol |
+| `pocket_pro_link_test.dart` | Pocket Pro connection: the air, sending, stale tables, Service Changed |
+| `air_card_test.dart` | Air card and send-weather dialog |
+| `true_ballistic_parser_test.dart` | True Ballistic packets |
 
 ### Manual Testing Checklist
 
@@ -433,6 +455,10 @@ flutter test --coverage
 - [ ] Sessions persist in History
 - [ ] Session details show all shots
 - [ ] Sessions can be deleted
+- [ ] Pocket Pro on 1.10.149+: the AIR IN USE card shows `~NN.N` ESTIMATE right after power-on, and the figure follows the unit's own as it warms
+- [ ] SEND WEATHER: the card says what was sent and when; the temperature turns FROM PHONE and the unit shows it with a decimal and no `~`
+- [ ] Humidity or pressure sent while on the unit's On-board Sensor: the card says the unit isn't using them, and where to change that
+- [ ] Pocket Pro on older firmware: no air card, shots as before
 
 ---
 

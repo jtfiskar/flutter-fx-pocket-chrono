@@ -1,0 +1,257 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../services/pocket_pro_weather.dart';
+import '../theme/app_theme.dart';
+import '../utils/unit_converters.dart';
+import 'air_card.dart';
+
+/// Asks for the weather to send a Pocket Pro: air temperature, humidity
+/// and station pressure, each optional. Pops a [PocketProStationWeather] in
+/// the unit's own units (°C, %, hPa), or nothing when cancelled.
+class SendWeatherDialog extends StatefulWidget {
+  const SendWeatherDialog({super.key, required this.metric, this.initial});
+
+  /// °C and hPa; otherwise °F and inHg.
+  final bool metric;
+
+  /// Filled in to start with: what was sent last.
+  final PocketProStationWeather? initial;
+
+  @override
+  State<SendWeatherDialog> createState() => _SendWeatherDialogState();
+}
+
+class _SendWeatherDialogState extends State<SendWeatherDialog> {
+  late final TextEditingController _temperature;
+  late final TextEditingController _humidity;
+  late final TextEditingController _pressure;
+
+  AirFormat get _fmt => AirFormat(metric: widget.metric);
+
+  @override
+  void initState() {
+    super.initState();
+    final w = widget.initial;
+    _temperature = TextEditingController(
+      text: w?.temperatureC == null ? '' : _fmt.temperature(w!.temperatureC!),
+    );
+    _humidity = TextEditingController(
+      text: w?.humidityPercent == null ? '' : _fmt.humidity(w!.humidityPercent!),
+    );
+    _pressure = TextEditingController(
+      text: w?.stationPressureHpa == null
+          ? ''
+          : _fmt.pressure(w!.stationPressureHpa!),
+    );
+  }
+
+  @override
+  void dispose() {
+    _temperature.dispose();
+    _humidity.dispose();
+    _pressure.dispose();
+    super.dispose();
+  }
+
+  /// A typed number. Accepts a decimal comma, as many keyboards give one.
+  static double? _number(String text) =>
+      double.tryParse(text.trim().replaceAll(',', '.'));
+
+  double? get _temperatureC {
+    final v = _number(_temperature.text);
+    if (v == null) return null;
+    return widget.metric ? v : UnitConverters.fahrenheitToCelsius(v);
+  }
+
+  double? get _humidityPercent => _number(_humidity.text);
+
+  double? get _pressureHpa {
+    final v = _number(_pressure.text);
+    if (v == null) return null;
+    return widget.metric ? v : UnitConverters.inHgToHpa(v);
+  }
+
+  /// Null when [text] is empty or the value is one the unit takes.
+  static String? _error(String text, double? value, double lo, double hi,
+      String range) {
+    if (text.trim().isEmpty) return null;
+    if (value == null) return 'Not a number';
+    if (!value.isFinite || value < lo || value > hi) return range;
+    return null;
+  }
+
+  String? get _temperatureError => _error(
+        _temperature.text,
+        _temperatureC,
+        PocketProStationWeather.minTemperatureC,
+        PocketProStationWeather.maxTemperatureC,
+        widget.metric ? '−60 to 70 °C' : '−76 to 158 °F',
+      );
+
+  String? get _humidityError => _error(
+        _humidity.text,
+        _humidityPercent,
+        PocketProStationWeather.minHumidityPercent,
+        PocketProStationWeather.maxHumidityPercent,
+        '0 to 100 %',
+      );
+
+  String? get _pressureError => _error(
+        _pressure.text,
+        _pressureHpa,
+        PocketProStationWeather.minPressureHpa,
+        PocketProStationWeather.maxPressureHpa,
+        widget.metric ? '500 to 1100 hPa' : '14.77 to 32.48 inHg',
+      );
+
+  /// What would be sent, or null while a field is wrong or all are empty.
+  PocketProStationWeather? get _weather {
+    if (_temperatureError != null ||
+        _humidityError != null ||
+        _pressureError != null) {
+      return null;
+    }
+    final w = PocketProStationWeather(
+      temperatureC: _temperatureC,
+      humidityPercent: _humidityPercent,
+      stationPressureHpa: _pressureHpa,
+    );
+    return w.isEmpty ? null : w.sendable;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final weather = _weather;
+    return AlertDialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: const Text(
+        'Send weather',
+        style: TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w600,
+          color: AppColors.textPrimary,
+        ),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'The unit uses each value where its source is Weather Station, '
+              'until it is switched off. Leave a field empty to keep what '
+              'the unit has.',
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            ),
+            const SizedBox(height: 14),
+            _field(
+              key: const Key('send-weather-temperature'),
+              label: 'Air temperature',
+              controller: _temperature,
+              suffix: _fmt.temperatureUnit,
+              error: _temperatureError,
+              signed: true,
+            ),
+            const SizedBox(height: 10),
+            _field(
+              key: const Key('send-weather-humidity'),
+              label: 'Relative humidity',
+              controller: _humidity,
+              suffix: AirFormat.humidityUnit,
+              error: _humidityError,
+            ),
+            const SizedBox(height: 10),
+            _field(
+              key: const Key('send-weather-pressure'),
+              label: 'Station pressure',
+              controller: _pressure,
+              suffix: _fmt.pressureUnit,
+              error: _pressureError,
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'What a barometer reads where you are, not the sea-level '
+              'pressure in weather reports.',
+              style: TextStyle(fontSize: 11, color: AppColors.textTertiary),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(
+            'Cancel',
+            style: TextStyle(color: AppColors.textSecondary),
+          ),
+        ),
+        ElevatedButton(
+          onPressed:
+              weather == null ? null : () => Navigator.pop(context, weather),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: AppColors.background,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+          child: const Text(
+            'SEND',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _field({
+    required Key key,
+    required String label,
+    required TextEditingController controller,
+    required String suffix,
+    required String? error,
+    bool signed = false,
+  }) {
+    return TextField(
+      key: key,
+      controller: controller,
+      keyboardType: TextInputType.numberWithOptions(
+        decimal: true,
+        signed: signed,
+      ),
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(
+          signed ? RegExp(r'^-?[\d.,]*$') : RegExp(r'^[\d.,]*$'),
+        ),
+      ],
+      style: const TextStyle(
+        fontFamily: AppFonts.mono,
+        fontSize: 16,
+        color: AppColors.textPrimary,
+      ),
+      decoration: InputDecoration(
+        labelText: label,
+        suffixText: suffix,
+        errorText: error,
+        isDense: true,
+        filled: true,
+        fillColor: AppColors.surfaceElevated,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.primary, width: 2),
+        ),
+      ),
+      onChanged: (_) => setState(() {}),
+    );
+  }
+}

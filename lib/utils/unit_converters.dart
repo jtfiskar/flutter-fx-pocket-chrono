@@ -14,4 +14,14 @@ class UnitConverters {
 
   /// Convert feet per second to meters per second
   static double fpsToMs(double fps) => fps / 3.28084;
+
+  /// Hectopascals in one inch of mercury (at 0 °C, the conventional
+  /// definition barometers use).
+  static const double hpaPerInHg = 33.8638866667;
+
+  /// Convert hectopascals to inches of mercury
+  static double hpaToInHg(double hpa) => hpa / hpaPerInHg;
+
+  /// Convert inches of mercury to hectopascals
+  static double inHgToHpa(double inHg) => inHg * hpaPerInHg;
 }
