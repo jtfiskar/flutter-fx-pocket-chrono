@@ -557,14 +557,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _disconnectGattChrono() async {
     // Invalidate any connect attempt still working through its awaits,
     // so it can't resume and re-wire streams after this teardown.
-    _gattAttemptSeq++;
-    await _gattShotSub?.cancel();
+    final teardown = ++_gattAttemptSeq;
+    // Let go of the handles before waiting: a connect begun meanwhile
+    // installs its own, which are not this teardown's to drop.
+    final shotSub = _gattShotSub;
+    final connectionSub = _gattConnectionSub;
     _gattShotSub = null;
-    await _gattConnectionSub?.cancel();
     _gattConnectionSub = null;
+    await shotSub?.cancel();
+    await connectionSub?.cancel();
     await _pocketProClient.disconnect();
     await _trueBallisticClient.disconnect();
-    if (!mounted) return;
+    // A connect begun while this waited (a quick background and resume,
+    // then an advertisement) owns the state now: not this one's to clear.
+    if (!mounted || teardown != _gattAttemptSeq) return;
     context.read<AppState>()
       ..setGattConnecting(null)
       ..setGattConnected(false);
