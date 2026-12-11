@@ -111,6 +111,12 @@ class PocketProClient {
 
   final ReconnectBackoff _backoff = ReconnectBackoff();
 
+  /// A disconnect still waiting on the platform, if any, and a count of
+  /// disconnects begun: a connect that waited out one can tell whether
+  /// another came meanwhile.
+  Future<void>? _disconnecting;
+  int _disconnects = 0;
+
   /// Runs while the current link is up, and ends its device's run of
   /// failures once it has been up for [ReconnectBackoff.healthy].
   Timer? _healthyTimer;
@@ -188,6 +194,19 @@ class PocketProClient {
     }
     if (_device != null) {
       await disconnect();
+    }
+    // One the owner began without waiting for it. Until the platform has
+    // let go, the old link's last events reach a new listener on the same
+    // device (a replayed `connected`, then the drop that was asked for),
+    // which would take that drop for its own setup failing.
+    final pending = _disconnecting;
+    if (pending != null) {
+      final disconnects = _disconnects;
+      await pending;
+      // Called off meanwhile, or another connect got in first.
+      if (disconnects != _disconnects || _connecting || _device != null) {
+        return;
+      }
     }
     _device = device;
     _connecting = true;
@@ -354,23 +373,28 @@ class PocketProClient {
     // connect for up to its 35 s timeout.
     final wasConnecting = _connecting;
     _connecting = false;
+    _disconnects++;
     // Before anything that waits: a setup still under way reads this as
     // called off, not failed (see _doConnect), and a connect made while
     // this waits installs its own handles, which are not this one's to
-    // clear.
+    // clear; it waits for this one to finish ([_disconnecting]) first.
     final device = _device;
     _device = null;
     final connectionSub = _connectionSub;
     _connectionSub = null;
     _dropLink();
-    await connectionSub?.cancel();
-    if (device != null) {
+    final done = () async {
+      await connectionSub?.cancel();
+      if (device == null) return;
       try {
         await device.disconnect(queue: !wasConnecting);
       } catch (e) {
         debugPrint('PocketProClient: disconnect error (ignored): $e');
       }
-    }
+    }();
+    _disconnecting = done;
+    await done;
+    if (identical(_disconnecting, done)) _disconnecting = null;
   }
 
   /// Release all resources. Call from the owning widget's `dispose`.
