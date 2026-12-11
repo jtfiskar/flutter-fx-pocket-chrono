@@ -241,6 +241,20 @@ class PocketProClient {
             .firstWhere((s) => s == BluetoothConnectionState.connected)
             .timeout(const Duration(seconds: 8));
       }
+      final String id = device.remoteId.str;
+      // This connection's failure, counted toward the reconnect pause
+      // once. Not when the attempt was called off: [disconnect] lets go of
+      // [_device] before anything else, which is how a setup still under
+      // way tells being called off from the unit dropping the connection.
+      var counted = false;
+      void countFailure() {
+        if (counted || !identical(_device, device)) return;
+        counted = true;
+        _healthyTimer?.cancel();
+        _healthyTimer = null;
+        _backoff.failed(id);
+      }
+
       late final PocketProLink link;
       link = PocketProLink(
         FbpPocketProGatt(device),
@@ -256,9 +270,7 @@ class PocketProClient {
           // other, and its reconnect starts clean, once the backoff says
           // so.
           if (!identical(_link, link)) return;
-          _healthyTimer?.cancel();
-          _healthyTimer = null;
-          _backoff.failed(device.remoteId.str);
+          countFailure();
           unawaited(_disconnectQuietly(device));
         },
       );
@@ -270,17 +282,19 @@ class PocketProClient {
         // trying it again, so there is nothing to wait for.
         rethrow;
       } catch (_) {
-        // Connected, then could not attach. Counted like a link that
-        // failed: a unit that does this every time must not be connected
-        // to at every advertisement. Not when this attempt was called off
-        // (no longer the link), nor when the link already said so itself.
-        if (identical(_link, link) && !link.isClosed) {
-          _backoff.failed(device.remoteId.str);
-        }
+        // Connected, then could not attach, or the unit dropped the
+        // connection while it did. Counted like a link that failed: a
+        // unit that does this every time must not be connected to at
+        // every advertisement.
+        countFailure();
         rethrow;
       }
-      if (identical(_link, link) && !link.isClosed) {
-        final String id = device.remoteId.str;
+      if (link.isClosed) {
+        // Let go of before it was up, without an error: the unit dropped
+        // the connection during setup (the drop reaches the owner like any
+        // other), or the link failed and has said so.
+        countFailure();
+      } else if (identical(_link, link)) {
         _healthyTimer?.cancel();
         _healthyTimer =
             Timer(ReconnectBackoff.healthy, () => _backoff.recovered(id));
@@ -332,11 +346,13 @@ class PocketProClient {
     // connect for up to its 35 s timeout.
     final wasConnecting = _connecting;
     _connecting = false;
+    // Before anything that waits: a setup still under way reads this as
+    // called off, not failed (see _doConnect).
+    final device = _device;
+    _device = null;
     _dropLink();
     await _connectionSub?.cancel();
     _connectionSub = null;
-    final device = _device;
-    _device = null;
     if (device != null) {
       try {
         await device.disconnect(queue: !wasConnecting);

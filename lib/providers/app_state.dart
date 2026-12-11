@@ -31,6 +31,7 @@ class AppState extends ChangeNotifier {
   /// broadcast-style 3 s lastSeen threshold doesn't mis-fire between
   /// shots while the GATT link is healthy.
   bool _isGattConnected = false;
+  String? _gattConnectingId;
 
   /// Timer for device loss detection (checks every second)
   Timer? _deviceLossTimer;
@@ -130,6 +131,17 @@ class AppState extends ChangeNotifier {
       return !_isGattConnected;
     }
     return device.isLost;
+  }
+
+  /// The GATT chronograph a connect attempt is under way to, if any. Its
+  /// link reads as down while it does (the platform's connection state
+  /// starts at disconnected), which is not the same as a link that went.
+  String? get gattConnectingId => _gattConnectingId;
+
+  void setGattConnecting(String? remoteId) {
+    if (_gattConnectingId == remoteId) return;
+    _gattConnectingId = remoteId;
+    notifyListeners();
   }
 
   String? get lastConnectedDeviceId => _lastConnectedDeviceId;
@@ -678,6 +690,7 @@ class AppState extends ChangeNotifier {
   /// Disconnect from device (stop tracking broadcasts / GATT link).
   void disconnectDevice() {
     _isGattConnected = false;
+    _gattConnectingId = null;
     _deviceLossTimer?.cancel();
     _deviceLossTimer = null;
     _connectedDevice = null;

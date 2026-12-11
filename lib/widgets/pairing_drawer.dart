@@ -23,6 +23,10 @@ class PairingDrawer extends StatefulWidget {
   /// [ChronographDevice.isLost] which lags a dropped link by up to the
   /// 3 s lastSeen window. Drives the LIVE/STALE pill.
   final bool isDeviceLost;
+
+  /// The GATT chronograph a connect attempt is under way to, if any: not
+  /// offered to connect again while it is.
+  final String? connectingDeviceId;
   final VoidCallback onStartScan;
   final VoidCallback onStopScan;
   final ValueChanged<String> onSelectDevice;
@@ -44,6 +48,7 @@ class PairingDrawer extends StatefulWidget {
     required this.savedDeviceId,
     required this.connectedDevice,
     required this.isDeviceLost,
+    required this.connectingDeviceId,
     required this.onStartScan,
     required this.onStopScan,
     required this.onSelectDevice,
@@ -433,15 +438,27 @@ class _PairingDrawerState extends State<PairingDrawer> {
   /// 3-second window the live screen uses to decide a device is "lost".
   static const _scanResultFreshness = Duration(seconds: 5);
 
+  /// Whether [deviceId] is the GATT chronograph in the card above, its
+  /// link down and no attempt under way to bring it back. **Offered to
+  /// CONNECT again by hand**, on Nearby and Saved, rather than leaving the
+  /// shooter to wait for the app to try (which, after the link failed, it
+  /// holds off for a while). Not while an attempt is under way: picking
+  /// it then would call off the very attempt being waited for.
+  bool _offerReconnect(String deviceId) {
+    final d = widget.connectedDevice;
+    return d != null &&
+        d.remoteId == deviceId &&
+        !d.deviceType.isBroadcast &&
+        widget.isDeviceLost &&
+        widget.connectingDeviceId != deviceId;
+  }
+
   /// The device in the card above, as far as the lists are concerned:
-  /// left out of Nearby, and ACTIVE in Saved. **Not a GATT chronograph
-  /// whose link is down**: that one is offered to CONNECT again by hand,
-  /// rather than leaving the shooter to wait for the app to try (which,
-  /// after the link failed, it holds off for a while).
+  /// left out of Nearby, and ACTIVE in Saved. Not one [_offerReconnect]
+  /// offers again.
   String? get _liveConnectedId {
     final d = widget.connectedDevice;
-    if (d == null) return null;
-    if (!d.deviceType.isBroadcast && widget.isDeviceLost) return null;
+    if (d == null || _offerReconnect(d.remoteId)) return null;
     return d.remoteId;
   }
 
@@ -702,7 +719,9 @@ class _PairingDrawerState extends State<PairingDrawer> {
         ? BroadcastParser.parse(nordicData)
         : BroadcastData.invalid();
     final deviceId = r.device.remoteId.str;
-    final isSelected = deviceId == widget.selectedDeviceId;
+    // Still the selection while its link is down, but not ACTIVE: CONNECT.
+    final isSelected =
+        deviceId == widget.selectedDeviceId && !_offerReconnect(deviceId);
     final isPro = _isPocketPro(r);
     final isTb = !isPro && _isTrueBallistic(r);
     // True Ballistic advertises an obfuscated vendor string — show the

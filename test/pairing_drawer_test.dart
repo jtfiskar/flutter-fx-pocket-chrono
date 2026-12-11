@@ -37,6 +37,7 @@ void main() {
     WidgetTester tester, {
     required bool lost,
     required String tab,
+    bool connecting = false,
   }) async {
     final picked = <String>[];
     tester.view.physicalSize = const Size(1080, 2400);
@@ -53,6 +54,7 @@ void main() {
             savedDeviceId: id,
             connectedDevice: pocketPro(),
             isDeviceLost: lost,
+            connectingDeviceId: connecting ? id : null,
             onStartScan: () {},
             onStopScan: () {},
             onSelectDevice: picked.add,
@@ -64,7 +66,7 @@ void main() {
     ));
     await tester.tap(find.text(tab));
     await tester.pump();
-    final connect = find.widgetWithText(OutlinedButton, 'CONNECT');
+    final connect = find.text('CONNECT');
     if (connect.evaluate().isNotEmpty) await tester.tap(connect);
     await tester.pump();
     return picked;
@@ -83,10 +85,36 @@ void main() {
     expect(find.text('IN RANGE'), findsOneWidget);
   });
 
-  testWidgets('nearby: listed again once its link is down', (tester) async {
-    await pickedOn(tester, lost: false, tab: 'Nearby');
+  testWidgets('saved: being connected, it is not offered again',
+      (tester) async {
+    // The platform's connection state starts at disconnected, so the link
+    // reads as down while an attempt is under way: picking it then would
+    // call off the attempt.
+    expect(
+      await pickedOn(tester, lost: true, connecting: true, tab: 'Saved'),
+      isEmpty,
+    );
+    expect(find.text('ACTIVE'), findsOneWidget);
+  });
+
+  testWidgets('nearby: a live link is in the card, not the list',
+      (tester) async {
+    expect(await pickedOn(tester, lost: false, tab: 'Nearby'), isEmpty);
     expect(find.text('Scanning · found 0'), findsOneWidget);
-    await pickedOn(tester, lost: true, tab: 'Nearby');
+  });
+
+  testWidgets('nearby: its link down, it is listed to CONNECT, not ACTIVE',
+      (tester) async {
+    expect(await pickedOn(tester, lost: true, tab: 'Nearby'), <String>[id]);
     expect(find.text('Scanning · found 1'), findsOneWidget);
+    expect(find.text('ACTIVE'), findsNothing);
+  });
+
+  testWidgets('nearby: being connected, it is not listed', (tester) async {
+    expect(
+      await pickedOn(tester, lost: true, connecting: true, tab: 'Nearby'),
+      isEmpty,
+    );
+    expect(find.text('Scanning · found 0'), findsOneWidget);
   });
 }
