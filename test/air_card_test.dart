@@ -265,19 +265,72 @@ void main() {
       expect(
         await open(tester, metric: true, type: <String, String>{
           'temperature': '12-',
-          'humidity': '56',
+          'humidity': '5x6',
         }),
         isNull,
       );
       expect(find.text('12-'), findsOneWidget);
-      expect(find.text('Not a number'), findsOneWidget);
+      expect(find.text('5x6'), findsOneWidget, reason: 'nothing dropped');
+      expect(find.text('Not a number'), findsNWidgets(2));
     });
 
-    testWidgets('a letter is dropped, not the whole field', (tester) async {
+    testWidgets('a pasted value is taken as it is, never changed into '
+        'another number', (tester) async {
+      // A typographic minus, as copied from a weather page.
       final w = await open(tester, metric: true, type: <String, String>{
-        'humidity': '5x6',
+        'temperature': '\u22125',
       });
-      expect(w!.humidityPercent, 56);
+      expect(w!.temperatureC, -5);
+
+      await tester.pumpWidget(const SizedBox());
+      expect(
+        await open(tester, metric: true, type: <String, String>{
+          'humidity': '-10',
+        }),
+        isNull,
+        reason: 'not sent as 10 %',
+      );
+      expect(find.text('0 to 100 %'), findsOneWidget);
+    });
+
+    testWidgets('survives its link going: what it started from is kept',
+        (tester) async {
+      PocketProStationWeather? lastSent =
+          const PocketProStationWeather(stationPressureHpa: 500);
+      PocketProStationWeather? result;
+      // Rebuilding the app above the Navigator rebuilds every route's page,
+      // which runs showDialog's builder again.
+      final app = ValueNotifier<int>(0);
+      addTearDown(app.dispose);
+      await tester.pumpWidget(ValueListenableBuilder<int>(
+        valueListenable: app,
+        builder: (_, __, ___) => host(Builder(
+          builder: (context) => TextButton(
+            onPressed: () async {
+              result = await showDialog<PocketProStationWeather>(
+                context: context,
+                // Read again whenever the route rebuilds, as the home
+                // page's builder reads the client's last send.
+                builder: (_) =>
+                    SendWeatherDialog(metric: false, initial: lastSent),
+              );
+            },
+            child: const Text('open'),
+          ),
+        )),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      // The link drops; then the app rebuilds.
+      lastSent = null;
+      app.value++;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('SEND'));
+      await tester.pumpAndSettle();
+      expect(result!.stationPressureHpa, 500);
     });
 
     testWidgets('starts from what was sent last', (tester) async {

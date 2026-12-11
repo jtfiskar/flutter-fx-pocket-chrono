@@ -7,6 +7,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'pocket_pro_gatt.dart';
 import 'pocket_pro_link.dart';
 import 'pocket_pro_weather.dart';
+import 'reconnect_backoff.dart';
 
 /// One velocity reading parsed from a Pocket Pro VRS NOTIFY packet.
 ///
@@ -108,6 +109,11 @@ class PocketProClient {
   StreamSubscription<BluetoothConnectionState>? _connectionSub;
   bool _connecting = false;
 
+  /// When the current link went live, to tell a link that fails at once
+  /// from one that had been working.
+  DateTime? _liveSince;
+  final ReconnectBackoff _backoff = ReconnectBackoff();
+
   final StreamController<PocketProVelocity> _velocityController =
       StreamController.broadcast();
   final StreamController<BluetoothConnectionState> _connectionStateController =
@@ -147,6 +153,14 @@ class PocketProClient {
   /// What the last send on this connection put in the unit, and when.
   PocketProStationWeather? get lastSentWeather => _link?.lastSent;
   DateTime? get lastSentWeatherAt => _link?.lastSentAt;
+
+  /// Whether to connect to [remoteId] by itself, at its next
+  /// advertisement. False for a while after its link failed (see
+  /// [ReconnectBackoff]); the shooter picking it connects regardless.
+  bool mayAutoConnect(String remoteId) => _backoff.mayConnect(remoteId);
+
+  /// The shooter picked a device: connect now, whatever failed before.
+  void clearReconnectBackoff() => _backoff.clear();
 
   /// Send [weather] to the unit. What landed, or null when nothing did.
   /// See [PocketProLink.sendStationWeather].
@@ -236,15 +250,25 @@ class PocketProClient {
           }
         },
         onFailed: (_) {
-          // Attaching again after the unit's table changed failed, so no
-          // shots arrive. Drop the platform link and keep listening to it:
-          // the drop reaches the owner like any other, and its reconnect
-          // starts clean.
-          if (identical(_link, link)) unawaited(_disconnectQuietly(device));
+          // No shots arrive on this link any more. Drop the platform link
+          // and keep listening to it: the drop reaches the owner like any
+          // other, and its reconnect starts clean, once the backoff says
+          // so.
+          if (!identical(_link, link)) return;
+          final since = _liveSince;
+          _backoff.failed(
+            device.remoteId.str,
+            liveFor: since == null
+                ? Duration.zero
+                : DateTime.now().difference(since),
+          );
+          unawaited(_disconnectQuietly(device));
         },
       );
       _link = link;
+      _liveSince = null;
       await link.start();
+      if (identical(_link, link)) _liveSince = DateTime.now();
     } catch (e) {
       debugPrint(
         'PocketProClient: post-connect setup failed, '

@@ -343,8 +343,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       // already selected, this session or persisted from a previous one.
       final targetDeviceId =
           _selectedDeviceId ?? appState.lastConnectedDeviceId;
-      final shouldAutoConnect =
-          targetDeviceId == deviceId && !_gattBusy;
+      // A Pocket Pro whose link just failed is given a pause before the
+      // next try (see ReconnectBackoff), so one that fails every time
+      // can't keep the radio connecting.
+      final shouldAutoConnect = targetDeviceId == deviceId &&
+          !_gattBusy &&
+          (!isPocketPro || _pocketProClient.mayAutoConnect(deviceId));
 
       if (shouldAutoConnect) {
         // Reconnecting to the saved device on a fresh launch — adopt
@@ -614,6 +618,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             });
             appState.setLastConnectedDeviceId(deviceId);
             Navigator.pop(sheetCtx);
+            // Picked by hand: connect now, whatever failed before.
+            _pocketProClient.clearReconnectBackoff();
             // Release any existing GATT link before switching devices.
             await _disconnectGattChrono();
             if (gattKind != null && mounted) {

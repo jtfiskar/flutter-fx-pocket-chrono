@@ -223,6 +223,31 @@ void main() {
       expect(gatt.reads.length, reads, reason: 'no reads after close');
     });
 
+    test('a periodic read never queues behind one still out', () async {
+      gatt.refuseSubscribe.add(inUse);
+      gatt.readValues[inUse] = inUseRecord();
+      link = PocketProLink(
+        gatt,
+        onVelocityPacket: shots.add,
+        inUseQuiet: quiet,
+        afterSend: Duration.zero,
+        inUsePoll: const Duration(milliseconds: 50),
+      );
+      await link.start();
+      final gate = gatt.readGates[inUse] = Completer<void>();
+      final before = gatt.reads.length;
+
+      // Ticks at 50 ms (its read hangs, as one that times out does), then
+      // 100 and 150 ms while it is still out.
+      await Future<void>.delayed(const Duration(milliseconds: 170));
+      expect(gatt.reads.length, before + 1, reason: 'one out, ticks skipped');
+      // It ends, well before the next tick at 200 ms.
+      gate.complete();
+      await settle();
+      expect(gatt.reads.length, before + 1,
+          reason: 'no read queued by the skipped ticks');
+    });
+
     test('a read answered for the old table is not applied after a change',
         () async {
       gatt.refuseSubscribe.add(inUse);
