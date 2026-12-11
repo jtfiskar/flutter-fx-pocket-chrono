@@ -422,6 +422,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       name: name,
       deviceType: kind,
     );
+    // Until this attempt ends (the finally below), or a newer one or a
+    // disconnect takes over: the drawer doesn't offer to connect a device
+    // that is already being connected.
+    appState.setGattConnecting(deviceId);
 
     // Stop the broadcast scan while GATT is up. Unlike _stopScan this
     // is not a user-paused state — the watchdog stays parked because it
@@ -543,6 +547,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       // Transient failure (out of range, link flap) — resume scanning
       // so the next advertisement retries.
       _startScan();
+    } finally {
+      if (!stale()) appState.setGattConnecting(null);
     }
   }
 
@@ -559,7 +565,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await _pocketProClient.disconnect();
     await _trueBallisticClient.disconnect();
     if (!mounted) return;
-    context.read<AppState>().setGattConnected(false);
+    context.read<AppState>()
+      ..setGattConnecting(null)
+      ..setGattConnected(false);
   }
 
   void _showPermissionError() {
@@ -595,6 +603,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           savedDeviceId: appState.lastConnectedDeviceId,
           connectedDevice: appState.connectedDevice,
           isDeviceLost: appState.isDeviceLost,
+          connectingDeviceId: appState.gattConnectingId,
           onStartScan: _startScan,
           onStopScan: _stopScan,
           onSelectDevice: (deviceId) async {
