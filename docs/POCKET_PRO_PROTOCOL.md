@@ -145,8 +145,8 @@ clear: read bits 1–6 only when bit 7 is set.
   ends a read at the first value it sees for that characteristic, a
   notification included, and lets the next operation start while the
   platform's read is still out. That next operation is then refused as busy.
-- If the subscribe itself is refused, read the record instead, and read it
-  again after each send.
+- If the subscribe itself is refused, read the record instead: now, every
+  few seconds (Chrono Lite reads every 10 s), and after each send.
 
 ## 5. Sending the weather (environmentals firmware)
 
@@ -238,8 +238,9 @@ phone:
 The unit also sends Service Changed by itself after a firmware update. Treat
 any Service Changed like a link that dropped and came back: let go of every
 subscription, discover, subscribe again. Cap how many you act on per
-connection (Chrono Lite acts on three), so a misbehaving peer can't keep the
-radio busy.
+connection, so a misbehaving peer can't keep the radio busy. Past the cap,
+drop the connection rather than stay on a table the phone has thrown away:
+Chrono Lite acts on three, then disconnects and reconnects clean.
 
 ## 6. Trying it
 

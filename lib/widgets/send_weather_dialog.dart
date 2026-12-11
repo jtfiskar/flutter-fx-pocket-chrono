@@ -27,23 +27,30 @@ class _SendWeatherDialogState extends State<SendWeatherDialog> {
   late final TextEditingController _humidity;
   late final TextEditingController _pressure;
 
+  /// The text each field started with, from [SendWeatherDialog.initial].
+  /// **A field left as it was sends the value it was filled from**, not
+  /// its rounded text read back: 500 hPa shows as 14.76 inHg, which is
+  /// below 500 hPa again, and 1003.25 hPa shows as 1003.3.
+  late final String _temperatureStart;
+  late final String _humidityStart;
+  late final String _pressureStart;
+
   AirFormat get _fmt => AirFormat(metric: widget.metric);
 
   @override
   void initState() {
     super.initState();
     final w = widget.initial;
-    _temperature = TextEditingController(
-      text: w?.temperatureC == null ? '' : _fmt.temperature(w!.temperatureC!),
-    );
-    _humidity = TextEditingController(
-      text: w?.humidityPercent == null ? '' : _fmt.humidity(w!.humidityPercent!),
-    );
-    _pressure = TextEditingController(
-      text: w?.stationPressureHpa == null
-          ? ''
-          : _fmt.pressure(w!.stationPressureHpa!),
-    );
+    _temperatureStart =
+        w?.temperatureC == null ? '' : _fmt.temperature(w!.temperatureC!);
+    _humidityStart =
+        w?.humidityPercent == null ? '' : _fmt.humidity(w!.humidityPercent!);
+    _pressureStart = w?.stationPressureHpa == null
+        ? ''
+        : _fmt.pressure(w!.stationPressureHpa!);
+    _temperature = TextEditingController(text: _temperatureStart);
+    _humidity = TextEditingController(text: _humidityStart);
+    _pressure = TextEditingController(text: _pressureStart);
   }
 
   @override
@@ -59,14 +66,25 @@ class _SendWeatherDialogState extends State<SendWeatherDialog> {
       double.tryParse(text.trim().replaceAll(',', '.'));
 
   double? get _temperatureC {
+    if (_temperatureStart.isNotEmpty && _temperature.text == _temperatureStart) {
+      return widget.initial!.temperatureC;
+    }
     final v = _number(_temperature.text);
     if (v == null) return null;
     return widget.metric ? v : UnitConverters.fahrenheitToCelsius(v);
   }
 
-  double? get _humidityPercent => _number(_humidity.text);
+  double? get _humidityPercent {
+    if (_humidityStart.isNotEmpty && _humidity.text == _humidityStart) {
+      return widget.initial!.humidityPercent;
+    }
+    return _number(_humidity.text);
+  }
 
   double? get _pressureHpa {
+    if (_pressureStart.isNotEmpty && _pressure.text == _pressureStart) {
+      return widget.initial!.stationPressureHpa;
+    }
     final v = _number(_pressure.text);
     if (v == null) return null;
     return widget.metric ? v : UnitConverters.inHgToHpa(v);
@@ -221,9 +239,13 @@ class _SendWeatherDialogState extends State<SendWeatherDialog> {
         decimal: true,
         signed: signed,
       ),
+      // Characters, not a whole-text pattern: a pattern that has to match
+      // the whole text rejects an edit by emptying the field, and an empty
+      // field is a value quietly not sent. A stray character is kept in
+      // sight instead, and the field says it is not a number.
       inputFormatters: [
         FilteringTextInputFormatter.allow(
-          signed ? RegExp(r'^-?[\d.,]*$') : RegExp(r'^[\d.,]*$'),
+          signed ? RegExp(r'[\d.,\-]') : RegExp(r'[\d.,]'),
         ),
       ],
       style: const TextStyle(

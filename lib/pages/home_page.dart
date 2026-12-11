@@ -62,10 +62,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   StreamSubscription? _gattShotSub;
   StreamSubscription<BluetoothConnectionState>? _gattConnectionSub;
 
-  /// The Pocket Pro's air: rebuilds the air card when the unit says what it
-  /// uses, after a send, and when a link comes or goes.
-  StreamSubscription<void>? _airSub;
-
   /// A SEND WEATHER is in flight.
   bool _sendingWeather = false;
 
@@ -98,9 +94,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _startDeviceLossTimer();
     _startScanWatchdog();
-    _airSub = _pocketProClient.airChanges.listen((_) {
-      if (mounted) setState(() {});
-    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startScan();
     });
@@ -114,7 +107,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _scanWatchdog?.cancel();
     _gattShotSub?.cancel();
     _gattConnectionSub?.cancel();
-    _airSub?.cancel();
     _pocketProClient.dispose();
     _trueBallisticClient.dispose();
     if (Platform.isAndroid || Platform.isIOS) {
@@ -888,20 +880,30 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       onWeightTap: _showWeightDialog,
                     ),
 
-                    if (_showAir(appState)) ...[
-                      SizedBox(height: blockGap),
-                      AirCard(
-                        inUse: _pocketProClient.weatherInUse,
-                        canSeeInUse: _pocketProClient.supportsWeatherInUse,
-                        tableStale: _pocketProClient.tableStale,
-                        metric: appState.airMetric,
-                        lastSent: _pocketProClient.lastSentWeather,
-                        lastSentAt: _pocketProClient.lastSentWeatherAt,
-                        sending: _sendingWeather,
-                        onToggleUnits: () => appState.toggleAirUnits(),
-                        onSend: _showSendWeatherDialog,
-                      ),
-                    ],
+                    // Rebuilt on its own when the unit says what it uses
+                    // (up to once a second as the case warms), after a
+                    // send, and when a link comes or goes: not the whole
+                    // page, whose statistics cover the session.
+                    StreamBuilder<void>(
+                      stream: _pocketProClient.airChanges,
+                      builder: (context, _) {
+                        if (!_showAir(appState)) return const SizedBox.shrink();
+                        return Padding(
+                          padding: EdgeInsets.only(top: blockGap),
+                          child: AirCard(
+                            inUse: _pocketProClient.weatherInUse,
+                            canSeeInUse: _pocketProClient.supportsWeatherInUse,
+                            tableStale: _pocketProClient.tableStale,
+                            metric: appState.airMetric,
+                            lastSent: _pocketProClient.lastSentWeather,
+                            lastSentAt: _pocketProClient.lastSentWeatherAt,
+                            sending: _sendingWeather,
+                            onToggleUnits: () => appState.toggleAirUnits(),
+                            onSend: _showSendWeatherDialog,
+                          ),
+                        );
+                      },
+                    ),
 
                     if (session != null && session.shots.isNotEmpty) ...[
                       SizedBox(height: blockGap),

@@ -243,6 +243,43 @@ void main() {
       expect(find.text('500 to 1100 hPa'), findsOneWidget);
     });
 
+    testWidgets('a field left as it was sends the value it was filled from',
+        (tester) async {
+      // 500 hPa shows as 14.76 inHg, which is 499.8 hPa read back.
+      final w = await open(
+        tester,
+        metric: false,
+        initial: const PocketProStationWeather(
+          temperatureC: 21.4,
+          stationPressureHpa: 500,
+        ),
+        type: <String, String>{'humidity': '40'},
+      );
+      expect(w!.stationPressureHpa, 500);
+      expect(w.temperatureC, 21.4);
+      expect(w.humidityPercent, 40);
+    });
+
+    testWidgets('a stray character stays in sight and stops the send',
+        (tester) async {
+      expect(
+        await open(tester, metric: true, type: <String, String>{
+          'temperature': '12-',
+          'humidity': '56',
+        }),
+        isNull,
+      );
+      expect(find.text('12-'), findsOneWidget);
+      expect(find.text('Not a number'), findsOneWidget);
+    });
+
+    testWidgets('a letter is dropped, not the whole field', (tester) async {
+      final w = await open(tester, metric: true, type: <String, String>{
+        'humidity': '5x6',
+      });
+      expect(w!.humidityPercent, 56);
+    });
+
     testWidgets('starts from what was sent last', (tester) async {
       final w = await open(
         tester,
@@ -253,9 +290,9 @@ void main() {
         ),
       );
       expect(find.text('70.5'), findsNothing, reason: 'the dialog is closed');
-      // 70.5 °F and 29.62 inHg, sent back as typed.
-      expect(w!.temperatureC, closeTo(21.39, 0.01));
-      expect(w.stationPressureHpa, closeTo(1003.05, 0.1));
+      // Shown as 70.5 °F and 29.62 inHg, and sent as what was sent before.
+      expect(w!.temperatureC, 21.4);
+      expect(w.stationPressureHpa, 1003.2);
     });
   });
 }

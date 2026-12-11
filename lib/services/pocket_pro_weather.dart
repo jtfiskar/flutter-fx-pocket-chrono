@@ -294,20 +294,21 @@ class PocketProStationWeather {
                 : null,
       );
 
-  /// The values the first [count] of [commands] carry, and nothing else:
-  /// what the unit holds of this weather when a write after them failed.
+  /// The values the first [count] of [commands] carry, as they went on the
+  /// wire (rounded to the decimals sent), and nothing else: what the unit
+  /// holds of this weather when a write after them failed.
   PocketProStationWeather leading(int count) {
     final PocketProStationWeather s = sendable;
     int left = count;
-    double? take(double? v) {
+    double? take(double? v, int places) {
       if (v == null || left <= 0) return null;
       left--;
-      return v;
+      return double.parse(_fixed(v, places));
     }
 
-    final double? t = take(s.temperatureC);
-    final double? h = take(s.humidityPercent);
-    final double? p = take(s.stationPressureHpa);
+    final double? t = take(s.temperatureC, _temperaturePlaces);
+    final double? h = take(s.humidityPercent, _humidityPlaces);
+    final double? p = take(s.stationPressureHpa, _pressurePlaces);
     return PocketProStationWeather(
       temperatureC: t,
       humidityPercent: h,
@@ -324,12 +325,16 @@ class PocketProStationWeather {
   /// not finite is left out.
   List<List<int>> commands() => <List<int>>[
         if (_in(temperatureC, minTemperatureC, maxTemperatureC))
-          ascii.encode('WT:${_fixed(temperatureC!, 1)}'),
+          ascii.encode('WT:${_fixed(temperatureC!, _temperaturePlaces)}'),
         if (_in(humidityPercent, minHumidityPercent, maxHumidityPercent))
-          ascii.encode('WH:${_fixed(humidityPercent!, 1)}'),
+          ascii.encode('WH:${_fixed(humidityPercent!, _humidityPlaces)}'),
         if (_in(stationPressureHpa, minPressureHpa, maxPressureHpa))
-          ascii.encode('WP:${_fixed(stationPressureHpa!, 2)}'),
+          ascii.encode('WP:${_fixed(stationPressureHpa!, _pressurePlaces)}'),
       ];
+
+  static const int _temperaturePlaces = 1;
+  static const int _humidityPlaces = 1;
+  static const int _pressurePlaces = 2;
 
   static bool _in(double? v, double lo, double hi) =>
       v != null && v.isFinite && v >= lo && v <= hi;

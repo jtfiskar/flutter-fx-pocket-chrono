@@ -44,8 +44,10 @@ class PocketProLink {
     this.onFailed,
     Duration inUseQuiet = inUseQuietBeforeRead,
     Duration afterSend = afterSendBeforeRead,
+    Duration inUsePoll = inUsePollEvery,
   })  : _inUseQuiet = inUseQuiet,
-        _afterSend = afterSend;
+        _afterSend = afterSend,
+        _inUsePoll = inUsePoll;
 
   final PocketProGatt _gatt;
 
@@ -55,12 +57,16 @@ class PocketProLink {
   /// Something the getters below report changed.
   final VoidCallback? onChanged;
 
-  /// Attaching again after a table change failed, so shots no longer
-  /// arrive. The owner should drop the connection; the next one starts
-  /// clean. Never called for the first attach: [start] throws instead.
+  /// The link can no longer deliver shots: attaching again after a table
+  /// change failed, or the unit changed its table more often than
+  /// [maxTableChanges]. The link has closed itself; the owner should drop
+  /// the connection, and the next one starts clean. Never called for the
+  /// first attach: [start] throws instead.
   final void Function(Object error)? onFailed;
 
-  /// How many of the unit's table changes one connection acts on.
+  /// How many of the unit's table changes one connection acts on. One
+  /// more and the link gives up, rather than stay on a table the platform
+  /// has thrown away, where nothing arrives any more.
   static const int maxTableChanges = 3;
 
   /// How long a subscribe waits for the unit's own weather-in-use record
@@ -71,8 +77,14 @@ class PocketProLink {
   /// notified. The unit takes a value within about 50 ms of it arriving.
   static const Duration afterSendBeforeRead = Duration(milliseconds: 150);
 
+  /// How often the record is read where the unit refused notifications, so
+  /// the card still follows the estimate as the case warms, and fills in
+  /// once a unit that was still booting has a record.
+  static const Duration inUsePollEvery = Duration(seconds: 10);
+
   final Duration _inUseQuiet;
   final Duration _afterSend;
+  final Duration _inUsePoll;
 
   bool _closed = false;
   bool _live = false;
@@ -113,8 +125,20 @@ class PocketProLink {
   Timer? _inUseQuietTimer;
 
   /// Notifications for the weather in use were refused on this link, so
-  /// the record is read instead: once now, and after every send.
+  /// the record is read instead: now, every [inUsePollEvery], and after
+  /// every send.
   bool _inUsePolled = false;
+  Timer? _inUsePollTimer;
+  bool _inUsePolling = false;
+
+  /// A read was asked for while one was out, which may have been answered
+  /// before a send landed: once it ends, read again.
+  bool _inUsePollAgain = false;
+
+  /// Bumped whenever what the link knew of the unit's air is dropped: a
+  /// read that started before then answers for a table that is gone, and
+  /// is not applied.
+  int _inUseGeneration = 0;
 
   PocketProStationWeather? _lastSent;
   DateTime? _lastSentAt;
@@ -165,6 +189,8 @@ class PocketProLink {
     _closed = true;
     _live = false;
     _stopInUseQuiet();
+    _inUsePollTimer?.cancel();
+    _inUsePollTimer = null;
     unawaited(_resetSub?.cancel());
     _resetSub = null;
     unawaited(_velocitySub?.cancel());
@@ -272,7 +298,12 @@ class PocketProLink {
   /// platform's copy. **Handled like a drop that kept the connection**:
   /// whatever rode on the old table is let go, and the link attaches again.
   void _onServicesReset() {
-    if (_closed || _tableChanges >= maxTableChanges) return;
+    if (_closed) return;
+    if (_tableChanges >= maxTableChanges) {
+      _fail(StateError('the unit changed its table more than '
+          '$maxTableChanges times on one connection'));
+      return;
+    }
     _tableChanges++;
     _tableChanged = true;
     _live = false;
@@ -286,8 +317,15 @@ class PocketProLink {
     }
     _attach().catchError((Object e) {
       debugPrint('PocketProLink: attaching again failed: $e');
-      if (!_closed) onFailed?.call(e);
+      _fail(e);
     });
+  }
+
+  /// Shots can no longer arrive on this link: close it, and say so.
+  void _fail(Object error) {
+    if (_closed) return;
+    close();
+    onFailed?.call(error);
   }
 
   /// Ask the unit to announce its whole table to this phone, once per
@@ -345,8 +383,11 @@ class PocketProLink {
       if (!await _sendCommand(w)) break;
       landed++;
     }
-    if (landed == 0 || _closed) return null;
+    if (landed == 0) return null;
     final PocketProStationWeather sent = weather.leading(landed);
+    // Gone meanwhile: what was acknowledged still landed, and is still
+    // the answer; there is just no link left to remember it on.
+    if (_closed) return sent;
     _lastSent = sent;
     _lastSentAt = DateTime.now();
     _changed();
@@ -362,6 +403,8 @@ class PocketProLink {
   /// read instead, and another after every send.
   Future<void> _subscribeWeatherInUse() async {
     _stopInUseQuiet();
+    _inUsePollTimer?.cancel();
+    _inUsePollTimer = null;
     unawaited(_inUseSub?.cancel());
     _inUseSub = null;
     _inUsePolled = false;
@@ -391,6 +434,11 @@ class PocketProLink {
       debugPrint('PocketProLink: weather-in-use subscribe refused: $e');
       _inUsePolled = true;
       await _pollWeatherInUse();
+      if (_closed || !_inUsePolled) return;
+      _inUsePollTimer = Timer.periodic(
+        _inUsePoll,
+        (_) => unawaited(_pollWeatherInUse()),
+      );
     }
   }
 
@@ -446,14 +494,27 @@ class PocketProLink {
   }
 
   Future<void> _pollWeatherInUse() async {
+    // One at a time: a slow read is not queued behind by the next tick.
+    if (_inUsePolling) {
+      _inUsePollAgain = true;
+      return;
+    }
+    _inUsePolling = true;
+    final int generation = _inUseGeneration;
     try {
       final List<int> raw = await _gatt.read(
         PocketProEnvironment.serviceUuid,
         PocketProEnvironment.weatherInUseCharUuid,
       );
-      if (!_closed) _onWeatherInUse(raw);
+      if (!_closed && generation == _inUseGeneration) _onWeatherInUse(raw);
     } catch (_) {
       // Unread: the last record stands.
+    } finally {
+      _inUsePolling = false;
+      if (_inUsePollAgain && !_closed) {
+        _inUsePollAgain = false;
+        unawaited(_pollWeatherInUse());
+      }
     }
   }
 
@@ -477,7 +538,11 @@ class PocketProLink {
   }
 
   void _dropWeatherInUse() {
+    _inUseGeneration++;
     _stopInUseQuiet();
+    _inUsePollTimer?.cancel();
+    _inUsePollTimer = null;
+    _inUsePollAgain = false;
     unawaited(_inUseSub?.cancel());
     _inUseSub = null;
     _inUsePolled = false;
