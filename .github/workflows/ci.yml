@@ -1,0 +1,167 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Cancel redundant runs on the same branch (keep latest).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Read-only by default; jobs widen this only where they need to.
+permissions:
+  contents: read
+
+env:
+  # Matches the SDK-pinned packages in pubspec.lock (meta 1.17.0,
+  # test_api 0.7.10, matcher 0.12.19), so `pub get` leaves the lockfile alone.
+  FLUTTER_VERSION: "3.41.9"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Analyze and test
+  # ---------------------------------------------------------------------------
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile
+
+      # --no-fatal-infos hides 16 info-level lints already in the code:
+      #   11 prefer_const_constructors
+      #    4 use_build_context_synchronously (lib/pages/home_page.dart:441,
+      #      453, 476, 499) - these can be real bugs, worth a look
+      #    1 deprecated_member_use (lib/utils/responsive.dart:22)
+      # Warnings and errors still fail the job. Drop the flag once the infos
+      # are fixed.
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test
+        run: flutter test
+
+  # ---------------------------------------------------------------------------
+  # 2. Build release APK and app bundle
+  # ---------------------------------------------------------------------------
+  build-android:
+    runs-on: ubuntu-latest
+    needs: verify
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile
+
+      # Secrets are optional. With none set (and always on pull_request, so a
+      # fork PR can never reach them) the release build is signed with the
+      # runner's throwaway debug key; see android/app/build.gradle. Setting
+      # only some of the four is treated as a misconfiguration and fails.
+      - name: Configure release signing
+        id: signing
+        if: github.event_name != 'pull_request'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set_count=0
+          for v in "$ANDROID_KEYSTORE_BASE64" "$ANDROID_KEYSTORE_PASSWORD" \
+                   "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD"; do
+            [ -n "$v" ] && set_count=$((set_count + 1))
+          done
+          if [ "$set_count" -eq 0 ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::warning title=Debug-signed release::No signing secrets are set. This release is signed with a throwaway debug key and cannot be installed over any other build."
+            else
+              echo "::warning::Signing secrets not set; release build uses a debug key."
+            fi
+            exit 0
+          fi
+          if [ "$set_count" -ne 4 ]; then
+            echo "::error::Only $set_count of 4 signing secrets are set. Set all of ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, or none."
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/upload-keystore.jks
+          # key.properties is a Java properties file: a backslash is an
+          # escape character there, so double any in the values.
+          esc() { printf '%s' "${1//\\/\\\\}"; }
+          {
+            echo "storeFile=upload-keystore.jks"
+            echo "storePassword=$(esc "$ANDROID_KEYSTORE_PASSWORD")"
+            echo "keyAlias=$(esc "$ANDROID_KEY_ALIAS")"
+            echo "keyPassword=$(esc "$ANDROID_KEY_PASSWORD")"
+          } > android/key.properties
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Build app bundle
+        run: flutter build appbundle --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-aab
+          path: build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 3. GitHub Release with both files on version tags (v*)
+  # ---------------------------------------------------------------------------
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    needs: build-android
+    permissions:
+      contents: write
+    steps:
+      - name: Download build outputs
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/app-release.apk
+            dist/app-release.aab
+          generate_release_notes: true
+          body: ${{ needs.build-android.outputs.signed != 'true' && '**Debug-signed build.** This release was built without signing secrets, so it cannot be installed over a previous version; uninstall first.' || '' }}

@@ -23,9 +23,13 @@ void main() {
         expect(device.isLost, false);
       });
 
-      test('returns false at exactly 3 seconds', () {
+      // isLost reads DateTime.now() itself, so the exact 3000 ms boundary
+      // can't be tested without an injected clock: any time that passes
+      // between building lastSeen and the check tips it over. Test just
+      // under the boundary, with margin for a slow runner.
+      test('returns false just under 3 seconds', () {
         final device = createDevice(
-          lastSeen: DateTime.now().subtract(const Duration(seconds: 3)),
+          lastSeen: DateTime.now().subtract(const Duration(milliseconds: 2900)),
         );
         expect(device.isLost, false);
       });
@@ -292,8 +296,11 @@ void main() {
 
       final initialCount = notifyCount;
 
-      // Wait for device loss timer (3.5 seconds)
-      await Future.delayed(const Duration(milliseconds: 3600));
+      // The loss check runs on a 1 s periodic timer started with the
+      // broadcast, and isLost needs strictly more than 3000 ms. The 3 s tick
+      // sits right on that boundary and can miss it, so wait past the 4 s
+      // tick.
+      await Future.delayed(const Duration(milliseconds: 4600));
 
       // Timer should have fired and called notifyListeners
       expect(notifyCount, greaterThan(initialCount));
