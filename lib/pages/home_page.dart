@@ -456,7 +456,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         context.read<AppState>().processGattVelocity(
               remoteId: deviceId,
               name: name,
-              fps: shot.velocityFps.round(),
+              fps: shot.velocityFps,
               deviceType: kind,
               batteryPercent: _trueBallisticClient.batteryPercent,
               firmwareVersion: _trueBallisticClient.firmwareVersion,
@@ -468,7 +468,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         context.read<AppState>().processGattVelocity(
               remoteId: deviceId,
               name: name,
-              fps: v.velocityFps.round(),
+              fps: v.velocityFps,
               deviceType: kind,
             );
       });
@@ -777,7 +777,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _recordDemoShot(AppState appState) {
     if (_demoGenerator == null) return;
     final velocity = _demoGenerator!.generateVelocity();
-    appState.recordShot(velocity);
+    appState.recordShot(velocity.toDouble());
   }
 
   String _altVelocity(AppState appState) {
@@ -786,7 +786,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (appState.useFps) {
       return (fps * 0.3048).toStringAsFixed(0);
     }
-    return fps.toString();
+    return fps.toStringAsFixed(0);
   }
 
   String _ftLbsValue(AppState appState) {

@@ -9,8 +9,8 @@ import '../utils/responsive.dart';
 /// The latest row gets an amber gradient background and border.
 class ShotList extends StatelessWidget {
   final List<Shot> shots;
-  final String Function(int fps) formatVelocity;
-  final String Function(int fps) formatEnergy;
+  final String Function(double fps) formatVelocity;
+  final String Function(double fps) formatEnergy;
   final String velocityUnit;
   final String energyUnit;
   final double averageFps;
@@ -116,8 +116,8 @@ class ShotList extends StatelessWidget {
 
 class _Row extends StatelessWidget {
   final Shot shot;
-  final String Function(int fps) formatVelocity;
-  final String Function(int fps) formatEnergy;
+  final String Function(double fps) formatVelocity;
+  final String Function(double fps) formatEnergy;
   final String velocityUnit;
   final String energyUnit;
   final double averageFps;

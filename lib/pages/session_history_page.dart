@@ -90,7 +90,7 @@ class _SessionHistoryPageState extends State<SessionHistoryPage> {
     final totalShots = sessions.fold<int>(0, (sum, s) => sum + s.shotCount);
     final withStats = sessions.where((s) => s.hasStatistics).toList();
     final bestEsFps = withStats.isEmpty
-        ? 0
+        ? 0.0
         : withStats
             .map((s) => s.extremeSpreadFps)
             .reduce((a, b) => a < b ? a : b);
@@ -414,7 +414,7 @@ class _SessionCard extends StatelessWidget {
   final Session session;
   final bool useFps;
   final bool useFtLbs;
-  final String Function(int fps) formatVelocity;
+  final String Function(double fps) formatVelocity;
   final String velocityUnit;
   final VoidCallback onTap;
   final VoidCallback onDelete;
@@ -434,7 +434,9 @@ class _SessionCard extends StatelessWidget {
     final ratio = session.averageFps > 0
         ? session.standardDeviationFps / session.averageFps
         : 0;
-    if (session.extremeSpreadFps > 30) return AppColors.warn;
+    // Compare whole fps, as the card displays it: a 30.2 spread reads "30"
+    // and must not be flagged.
+    if (session.extremeSpreadFps.round() > 30) return AppColors.warn;
     if (ratio > 0.015) return AppColors.accent;
     return null;
   }
@@ -565,7 +567,7 @@ class _SessionCard extends StatelessWidget {
                             ),
                             const SizedBox(width: 10),
                             Text(
-                              'AVG ${formatVelocity(session.averageFps.round())} $velocityUnit',
+                              'AVG ${formatVelocity(session.averageFps.roundToDouble())} $velocityUnit',
                               style: const TextStyle(
                                 fontFamily: AppFonts.mono,
                                 fontSize: 10,
@@ -590,7 +592,7 @@ class _SessionCard extends StatelessWidget {
                                 child: _MiniStat(
                                   label: 'AVG',
                                   value: formatVelocity(
-                                      session.averageFps.round()),
+                                      session.averageFps.roundToDouble()),
                                   unit: velocityUnit,
                                 ),
                               ),

@@ -5,7 +5,7 @@ import '../theme/app_theme.dart';
 /// mean line and small dots. Used on history cards to telegraph session
 /// shape at a glance without spending the screen budget of a full chart.
 class Sparkline extends StatelessWidget {
-  final List<int> values;
+  final List<double> values;
   final double mean;
   final double height;
   final bool showDots;
@@ -37,7 +37,7 @@ class Sparkline extends StatelessWidget {
 }
 
 class _SparklinePainter extends CustomPainter {
-  final List<int> values;
+  final List<double> values;
   final double mean;
   final bool showDots;
 
@@ -83,7 +83,7 @@ class _SparklinePainter extends CustomPainter {
       final x = values.length == 1
           ? size.width / 2
           : (i / (values.length - 1)) * size.width;
-      final py = y(values[i].toDouble());
+      final py = y(values[i]);
       if (i == 0) {
         path.moveTo(x, py);
       } else {
@@ -99,7 +99,7 @@ class _SparklinePainter extends CustomPainter {
         final x = values.length == 1
             ? size.width / 2
             : (i / (values.length - 1)) * size.width;
-        final py = y(values[i].toDouble());
+        final py = y(values[i]);
         canvas.drawCircle(Offset(x, py), 1.6, dot);
       }
     }

@@ -13,7 +13,7 @@ import '../services/session_storage.dart';
 ///
 /// `AppState.formatEnergy` calculates with the *current* global weight,
 /// which is wrong when viewing a saved session whose weight was different.
-String _formatSessionEnergy(int fps, Session session, bool useFtLbs) {
+String _formatSessionEnergy(double fps, Session session, bool useFtLbs) {
   final grains = session.bulletWeightGrains;
   if (useFtLbs) {
     return ((grains * fps * fps) / 450240.0).toStringAsFixed(1);
@@ -534,8 +534,9 @@ class SessionDetailPage extends StatelessWidget {
     final last = session.shots.last.velocityFps;
     final drift = last - first;
     final sign = drift > 0 ? '+' : drift < 0 ? '−' : '±';
-    final magnitude =
-        appState.useFps ? drift.abs() : (drift.abs() * 0.3048).round();
+    final magnitude = appState.useFps
+        ? drift.abs().toStringAsFixed(0)
+        : (drift.abs() * 0.3048).toStringAsFixed(0);
     return 'drift $sign$magnitude ${appState.velocityUnitLabel}';
   }
 
